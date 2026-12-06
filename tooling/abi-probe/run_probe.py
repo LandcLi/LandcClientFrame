@@ -69,3 +69,14 @@ retry = lib.frame_probe_unavailable_is_retryable()
 print("unavailable   =", "retryable" if retry == 1 else "NOT retryable")
 assert retry == 1, "Unavailable 必须可重试"
 print("\n[错误码] 数字由 kit 定义（2xx 段），薄壳一行转发，无第二份映射")
+
+# 5) 反面样本不许与正式码漂移
+#
+# `frame_denied_kind_borrowed_from_shell` 是「没有 code() 时薄壳只能自己 match」的物证，
+# 手写了 6 个数字。它只会在「kit 加变体」时编译失败；如果有人只改数字（比如 Expired
+# 202 -> 299），它会静默地停在 2。这条把那种漂移变成红的。
+lib.frame_probe_borrowed_matches_code.restype = ctypes.c_int
+same = lib.frame_probe_borrowed_matches_code()
+print("borrowed==code =", same, "(1 期望)")
+assert same == 1, "反面样本里的数字与 DenyReason::code() 已经分叉"
+print("\n[反面样本] 手写的 6 个数字仍与 kit 的码一致（漂移会红）")

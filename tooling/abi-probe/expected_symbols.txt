@@ -17,6 +17,7 @@ frame_denied_retryable
 frame_lock_acquire
 frame_lock_release
 frame_parse_request
+frame_probe_borrowed_matches_code
 frame_probe_expired_code
 frame_probe_mint_ticket
 frame_probe_unavailable_is_retryable

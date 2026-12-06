@@ -584,3 +584,35 @@ pub extern "C" fn frame_auth_from_ticket_coded(
         Err(d) => set_fail(d.code(), d.to_string()),
     }
 }
+
+/// 钉住上面那个反面样本，**不许它与 kit 的码漂移**。
+///
+/// 反面样本手写了 6 个数字。它的注释原本只说「kit 加第 7 个变体时这里会缺分支、
+/// 编译会红」—— 那只覆盖**加变体**。如果有人把 kit 里 `Expired` 从 202 改成 299
+/// （不改变体、只改数字），这里不会缺分支、编译全绿，但**两份定义已经分叉**：
+/// 同一张票，物证报 2、正式路径报 299。
+///
+/// 所以这里逐个构造 6 种拒因，比较「抄来的数字」与 `code()` 的低 8 位是否一致。
+/// 返回 1 一致、0 有漂移。
+///
+/// `code()` 在 2xx 段，直接塞 `u8` 会截断，所以比的是 `code() - 200`。
+#[no_mangle]
+pub extern "C" fn frame_probe_borrowed_matches_code() -> c_int {
+    let cases = [
+        DenyReason::Malformed { detail: "x".into() },
+        DenyReason::Expired,
+        DenyReason::Revoked,
+        DenyReason::SubjectMismatch,
+        DenyReason::NotCovered { resource: Resource::new("bookmark"), action: Action::Read },
+        DenyReason::Unavailable { detail: "x".into() },
+    ];
+    for reason in cases {
+        let d = Denied::new(reason);
+        let expected = (d.code() - 200) as u8;
+        let borrowed = frame_denied_kind_borrowed_from_shell(&d as *const Denied as *const c_void);
+        if borrowed != expected {
+            return 0;
+        }
+    }
+    1
+}
