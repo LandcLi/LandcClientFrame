@@ -192,3 +192,46 @@ fn denied_的码就是_reason_的码_薄壳可以只转发() {
     assert_eq!(d.code(), d.reason.code());
     assert_eq!(d.code(), 202);
 }
+
+// ---------------- Action 映射往返（D069 的「映射表第二份」） ----------------
+
+#[test]
+fn 每个_action_都能往返_且_as_str_互不相同() {
+    use kit_ticket::Action;
+
+    // 遍历而不是手列三个：手列等于在测试里再开一份定义。
+    let mut names = std::collections::HashSet::new();
+    for a in Action::all() {
+        let s = a.as_str();
+        assert_eq!(Action::from_str(s), Some(*a), "往返丢了：{s}");
+        assert!(names.insert(s), "as_str 有重复，from_str 就会歧义：{s}");
+    }
+
+    // all() 漏一个变体时，上面那条照样绿（少测一个）。这条把「漏」变红：
+    // Action 只有 3 个变体，加第 4 个就必须来这里改数字 —— **这是有意的不便**，
+    // 因为它是唯一能让「忘记更新 all()」暴露出来的地方。
+    assert_eq!(Action::all().len(), 3, "变体数变了，all() 与这条断言都要更新");
+}
+
+#[test]
+fn 不认识的和大小写不符的一律拒绝() {
+    use kit_ticket::Action;
+
+    // 反向断言：不只验「对的能过」，还验「不该过的不过」。
+    // 宽容解析会把签发方拼错的字（"Read"）静默变成一个合法权限。
+    for bad in ["", "Read", "READ", " read", "read ", "share", "delete2", "删"] {
+        assert_eq!(Action::from_str(bad), None, "不该被解析：{bad:?}");
+    }
+}
+
+#[test]
+fn action_的线上字符串与_serde_一致() {
+    use kit_ticket::Action;
+
+    // as_str 与 serde 的 rename_all = snake_case 是两条独立路径，
+    // 对同一条票会产出两种字符串 —— 在这条断言之前没人核对过它们是否一致。
+    for a in Action::all() {
+        let via_serde = serde_json::to_value(a).unwrap();
+        assert_eq!(via_serde.as_str(), Some(a.as_str()), "serde 与 as_str 不一致：{a:?}");
+    }
+}

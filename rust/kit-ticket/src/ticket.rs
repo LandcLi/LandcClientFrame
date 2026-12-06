@@ -128,6 +128,36 @@ impl Action {
             Action::Delete => "delete",
         }
     }
+
+    /// 从线上字符串解析。**严格匹配**，不做大小写归一、不去空格。
+    ///
+    /// # 为什么必须有这个方法，而不是让调用方自己 match
+    ///
+    /// D069 实测过：一个 `extern "C"` 薄壳要解析 action，只能在薄壳里抄三个分支。
+    /// 抄出来的东西编译得过、跑得对，但**它是第二份定义** —— kit 加第四个 action 时，
+    /// 薄壳那份不知道（这里没有编译错误能提醒它），于是票里写着 `share`、
+    /// 薄壳解析成 `None`、C 侧得到「参数错」，看起来像调用方传错了。
+    /// 现在实到这里，[`as_str`](Self::as_str) 与它构成一对可往返的映射，
+    /// 且有测试逐个变体验证往返无损。
+    ///
+    /// # 为什么不宽松（为什么不接受 `"Read"`）
+    ///
+    /// 这个字符串来自票据与 wire 报文，宽容解析会把「签发方拼写错了」静默变成
+    /// 「一个合法的更小权限」。宁可返回 `None` 让调用方明确拒绝。
+    pub fn from_str(s: &str) -> Option<Self> {
+        match s {
+            "read" => Some(Action::Read),
+            "write" => Some(Action::Write),
+            "delete" => Some(Action::Delete),
+            _ => None,
+        }
+    }
+
+    /// 全变体清单。给它存在的理由只有一个：**测试要能遍历**。
+    /// 手工在测试里列三个变体，等于又开了一份定义。
+    pub fn all() -> &'static [Action] {
+        &[Action::Read, Action::Write, Action::Delete]
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
