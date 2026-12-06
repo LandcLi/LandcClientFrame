@@ -419,3 +419,40 @@ pub extern "C" fn frame_request_body(p: *const c_void) -> *mut c_char {
     let r = unsafe { &*(p as *const kit_http::Request) };
     out_str(&r.body_str())
 }
+
+// ---------------- 反向调用：ABI v3 那个方向 ----------------
+//
+// `LandcXiAnHost` 的 ABI v3 是**插件反向调宿主**：插件不 link 底层库，全部经
+// `host_call` 函数指针由宿主代转。桌面端那个方向好办（Rust 调 Rust）。**移动端不好办** ——
+// 宿主的 UI 是 Flutter，宿主侧的 `host_call` 实现活在 Dart 里，于是 Rust 要回调的
+// 是一个 **Dart 函数**。这条在 C 侧就是「传函数指针进来」。
+//
+// 这个导出存在的唯一目的：让 `tool/ffi_probe.dart` 证明 Dart 侧真能把回调递进来、
+// Rust 真能调到、值真能回去。它不是生产代码，是**契约可行性的物证**。
+
+/// Rust 调 Dart 传进来的回调，并把结果带出来。
+///
+/// 签名用 `Option<extern "C" fn>` 而不是裸指针：C 侧传 NULL 时返回负值，
+/// 这样「没传回调」与「回调用错」在调用方就能分开。
+#[no_mangle]
+pub extern "C" fn frame_call_back(cb: Option<extern "C" fn(i32) -> i32>, n: i32) -> i32 {
+    match cb {
+        Some(f) => f(n),
+        None => -1,
+    }
+}
+
+/// 回调里带字符串参数：宿主侧错误上报是「码 + message」，message 得能过边界。
+///
+/// Dart 侧拿到的是一个 `Pointer<Utf8>`，要自己转成 String —— 这正是宿主侧
+/// 「插件报错时，Flutter 要能拿到可读原因」那条路的最小复现。
+#[no_mangle]
+pub extern "C" fn frame_call_back_with_str(
+    cb: Option<extern "C" fn(*const c_char) -> i32>,
+    s: *const c_char,
+) -> i32 {
+    match cb {
+        Some(f) => f(s),
+        None => -1,
+    }
+}
