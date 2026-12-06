@@ -114,18 +114,11 @@ pub extern "C" fn frame_auth_owner(p: *const c_void) -> *mut c_char {
     out_str(ctx.owner())
 }
 
-fn parse_action(s: &str) -> Option<Action> {
-    // kit 只有 `Action::as_str`，没有 `from_str`。薄壳里这 3 个分支是**第二份小定义**，
-    // 可接受（枚举稳定、纯字符串映射），但记在这里：多了就该让 kit 提供 `from_str`。
-    match s {
-        "read" => Some(Action::Read),
-        "write" => Some(Action::Write),
-        "delete" => Some(Action::Delete),
-        _ => None,
-    }
-}
-
 /// `allows(resource, action)`：0 = 允许，1 = 拒绝，-1 = 参数错。
+///
+/// 这里曾经有一份 `fn parse_action` 抄了 3 个分支 —— D069 把它记成「第二份定义」的
+/// 典型样本（编译得过、跑得对、kit 加变体时它不知道）。现在 `Action::from_str`
+/// 由 kit 提供，这一份已删。
 #[no_mangle]
 pub extern "C" fn frame_auth_allows(
     p: *const c_void,
@@ -139,7 +132,7 @@ pub extern "C" fn frame_auth_allows(
     let (Some(res), Some(act)) = (unsafe { cstr(resource) }, unsafe { cstr(action) }) else {
         return -1;
     };
-    let Some(action) = parse_action(act) else { return -1 };
+    let Some(action) = Action::from_str(act) else { return -1 };
     match ctx.allows(Resource::new(res), action) {
         Ok(()) => 0,
         Err(_) => 1,
@@ -454,5 +447,140 @@ pub extern "C" fn frame_call_back_with_str(
     match cb {
         Some(f) => f(s),
         None => -1,
+    }
+}
+
+// ---------------- 控制平面端到端：造一张真票，再走 C ABI 验回来 ----------------
+//
+// 上面那些 `frame_auth_*` 导出一直**没被调用过** —— 因为手上没有票，只有一串
+// 「导出了但没跑过」的符号。这一节补上：探针自己签一张票（kit 只验不签，签发属于
+// 宿主/控制平面），再由外部调用方（Python / Dart）经 C ABI 把票验回去。
+//
+// 密钥是**固定的种子**，只在探针进程内存里存在，不落盘、不是生产密钥。
+// 固定是为了让输出可复现 —— 每次跑都拿到同一把公钥，出问题好对比。
+
+fn hex32(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// 签一张票，把 `pubkey_hex` 与 `ticket` 两段字符串交给调用方（用 `frame_str_free` 释放）。
+///
+/// 返回 0 成功；-1 参数错；-2 参数不认识（action 不在 kit 的枚举里）；-3 序列化失败。
+///
+/// **注意**：这里签名用的是探针自带的 `ed25519-dalek`，不是 kit 的能力。
+/// 这一格恰好说明了一条边界 —— 签发在控制平面，验签在数据平面，kit 只承担后者。
+#[no_mangle]
+pub extern "C" fn frame_probe_mint_ticket(
+    subject_id: *const c_char,
+    resource: *const c_char,
+    action: *const c_char,
+    out_pubkey_hex: *mut *mut c_char,
+    out_ticket: *mut *mut c_char,
+) -> c_int {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+    use ed25519_dalek::{Signer, SigningKey};
+    use kit_ticket::{Capability, Subject, SubjectKind, Ticket};
+
+    if out_pubkey_hex.is_null() || out_ticket.is_null() {
+        return -1;
+    }
+    let (Some(subject_id), Some(resource), Some(action)) = (
+        unsafe { cstr(subject_id) },
+        unsafe { cstr(resource) },
+        unsafe { cstr(action) },
+    ) else {
+        return -1;
+    };
+    let Some(action) = Action::from_str(action) else { return -2 };
+
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+
+    let ticket = Ticket {
+        subject: Subject {
+            kind: SubjectKind::User,
+            id: subject_id.to_string(),
+            on_behalf_of: None,
+        },
+        capabilities: vec![Capability {
+            resource: Resource::new(resource),
+            actions: vec![action],
+            constraints: None,
+        }],
+        issued_at: now,
+        expires_at: Some(now + 3600),
+        nonce: "probe-nonce-1".to_string(),
+    };
+
+    let payload = match serde_json::to_vec(&ticket) {
+        Ok(v) => v,
+        Err(_) => return -3,
+    };
+    let key = SigningKey::from_bytes(&[7u8; 32]);
+    let sig = key.sign(&payload);
+    let raw = format!(
+        "{}.{}",
+        URL_SAFE_NO_PAD.encode(&payload),
+        URL_SAFE_NO_PAD.encode(sig.to_bytes()),
+    );
+
+    unsafe {
+        *out_pubkey_hex = out_str(&hex32(key.verifying_key().as_bytes()));
+        *out_ticket = out_str(&raw);
+    }
+    0
+}
+
+/// 与 `frame_auth_from_ticket` 同一件事，但**失败时给得出原因**。
+///
+/// 原来那个只返回 null，C 侧无法区分「票过期（该重签）」「不覆盖（该申请权限）」
+/// 「撤销表挂了（该重试）」—— 三种处置完全相反。补上 `code()` 之后，薄壳不需要
+/// 自己 `match` 变体，一行转发即可，数字的语义权威留在 kit。
+///
+/// `out_code`：0 = 成功；否则是 `Denied::code()`（2xx 段）。
+/// `out_msg`：可读原因，caller 用 `frame_str_free` 释放。
+#[no_mangle]
+pub extern "C" fn frame_auth_from_ticket_coded(
+    raw: *const c_char,
+    pubkey_hex: *const c_char,
+    now_secs: i64,
+    is_revoked_fn: extern "C" fn(*const c_char) -> c_int,
+    out_code: *mut u32,
+    out_msg: *mut *mut c_char,
+) -> *mut c_void {
+    let set_fail = |code: u32, msg: String| {
+        if !out_code.is_null() {
+            unsafe { *out_code = code };
+        }
+        if !out_msg.is_null() {
+            unsafe { *out_msg = out_str(&msg) };
+        }
+        std::ptr::null_mut()
+    };
+
+    if out_code.is_null() {
+        return std::ptr::null_mut();
+    }
+    let (Some(raw), Some(pk)) = (unsafe { cstr(raw) }, unsafe { cstr(pubkey_hex) }) else {
+        return set_fail(201, "参数为空或不是 UTF-8".into());
+    };
+    let Ok(verifier) = ed25519::Verifier::from_hex(pk) else {
+        return set_fail(201, "公钥不是 32 字节 hex".into());
+    };
+    let ticket = match kit_ticket::verify_ticket(raw, &verifier, now_secs) {
+        Ok(t) => t,
+        Err(d) => return set_fail(d.code(), d.to_string()),
+    };
+    let rev = CRevocations { f: is_revoked_fn };
+    match AuthContext::from_ticket(ticket, &rev) {
+        Ok(ctx) => {
+            if !out_code.is_null() {
+                unsafe { *out_code = 0 };
+            }
+            Box::into_raw(Box::new(ctx)) as *mut c_void
+        }
+        Err(d) => set_fail(d.code(), d.to_string()),
     }
 }

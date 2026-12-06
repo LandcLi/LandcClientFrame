@@ -9,11 +9,13 @@
 D068 写下一条判据：*`LandcClientFrame` 的每个能力都要能被 `extern "C"` 薄壳包住而不改实现。*
 这句话当时是读源码推的，一行没验。本目录把它变成可执行的事实：
 
-- `src/lib.rs`：24 个 `extern "C"` 函数，覆盖 4 个 crate 的代表能力
+- `src/lib.rs`：28 个 `extern "C"` 函数，覆盖 4 个 crate 的代表能力
 - `run_probe.py`：泛型具体化后的持久化 / `WriteLock` 显式 release / `ReadBounds` 按名查 / 错误码
 - `run_http_probe.py`：真 chunked 报文解析（含百分号解码、`Content-Length` 回归、no-len 反向）
+- `run_control_plane.py`：**造一张真票**再经 C ABI 验回来 —— 验签 / 撤销 / 归属 / 覆盖 / 四种拒因
 - `ffi_probe.dart`：**Dart 侧**能不能加载 cdylib、能不能被 Rust 回调（甲方 2026-12-06
   拍定「移动端用 Flutter、两端 UI 分开、核心用 Rust」后的技术前提）
+- `same_symbols.py`：Windows `.dll` 与 Android `.so` 的导出面必须逐一对齐
 
 ## 怎么跑
 
@@ -24,10 +26,15 @@ cargo build --offline
 # 2. 用 ctypes 当外部调用方（只认 C ABI，不认 Rust）
 python run_probe.py
 python run_http_probe.py
+python run_control_plane.py
 
 # 3. 用 Dart 当外部调用方（模拟 Flutter 宿主）
 #    Windows 上 dart 在 Flutter SDK 里：$FLUTTER_ROOT/bin/cache/dart-sdk/bin/dart.exe
 dart run ffi_probe.dart
+
+# 4. 两端导出面一致（需要先编 Android 目标）
+cargo build --target aarch64-linux-android --release --offline
+python same_symbols.py
 ```
 
 Windows 上产物是 `target/debug/abi_probe.dll`；Python 脚本与 Dart 脚本都按本目录相对定位，
@@ -65,6 +72,29 @@ Windows 上产物是 `target/debug/abi_probe.dll`；Python 脚本与 Dart 脚本
    "Expected an exceptional return value"；
 3. `String.length` 是 UTF-16 代码单元数，**不是字节数** —— 用它验 UTF-8 边界会
    两边都过而什么都没测到（「boom」和「磁盘坏了」都得 4）。
+
+## 控制平面也跑了一遍（D071）
+
+`run_control_plane.py` 21 条断言全过。做法是探针自己签一张票（kit 只验不签 ——
+签发在控制平面，验签在数据平面），再让外部调用方经 C ABI 验回来：
+
+| 验的 | 结果 |
+|---|---|
+| 验签通过 → 拿到 ctx，`subject_id = u-1` | ok |
+| `allows(bookmark, read)` / `(bookmark, delete)` / `(folder, read)` | 0 / 1 / 1（不覆盖就是不给） |
+| 已撤销 → 拒绝，码 `203` | ok |
+| 撤销表不可达 → 拒绝，码 `206`（**fail-closed**） | ok |
+| 把票的主体改成别人（合法 base64、签名不动）→ 拒绝，码 `201` | ok |
+| 过期 → 拒绝，码 `202` | ok |
+| 四种拒绝给出四个互不相同的码 | `{201,202,203,206}` |
+
+**一条被变异逼出来的弱测试**：第一版「篡改」是改票据最后一个字符，结果跳过验签的
+变异（M4）**照样绿** —— 因为 base64 尾位不是内容，解码器并不拒它，解出的 payload
+一模一样。改成「重新编码一份合法 payload、把 `subject.id` 换成别人」才红。
+
+顺带纠正我写错的一句注释：那条「非规范 base64」**测的不是解码器**
+（`base64` crate 接受非规范尾位），拒它的是签名 —— 它测的是「签名覆盖到 sig 段的
+每个比特」。
 
 ## 别把这个当 ABI 草案
 

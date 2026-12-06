@@ -16,6 +16,10 @@ kit-store = { path = "../../rust/kit-store" }
 kit-http = { path = "../../rust/kit-http" }
 kit-ticket = { path = "../../rust/kit-ticket" }
 serde = { version = "1", features = ["derive"] }
+# 造一张真票要能签：kit 只验不签（签发是宿主/控制平面的职责），
+# 所以探针自己带签名实现。版本与 rust/Cargo.toml 对齐，避免重复编译两份。
+base64 = "0.21"
+ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
 serde_json = "1"
 
 [profile.dev]
