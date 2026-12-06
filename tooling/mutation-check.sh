@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# LandcKit 自己的变异验证：把库改坏，**只跑 kit 自己的测试**，必须变红。
+# LandcClientFrame 自己的变异验证：把库改坏，**只跑 kit 自己的测试**，必须变红。
 #
 # 为什么 kit 要单独有一套：
 # `LandcBookmark/tooling/mutation-check.sh` 也变异这三处，但它守的是**应用侧断言**

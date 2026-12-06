@@ -1,4 +1,4 @@
-# LandcKit
+# LandcClientFrame
 
 Landc 生态共享的 Rust 库。**不含任何应用、不含界面。**
 
@@ -46,6 +46,6 @@ cargo test --offline       # kit 自己的契约，21 条
 bash tooling/mutation-check.sh   # 变异：改坏了必须变红
 ```
 
-> 依赖状态：现在由应用以 **path 依赖** 消费（`../LandcKit/rust/kit-*`）。
+> 依赖状态：现在由应用以 **path 依赖** 消费（`../LandcClientFrame/rust/kit-*`）。
 > 这意味着**本仓库还不能单独 clone 后构建应用**；条件② 打勾前必须换成
 > git 依赖或 vendor。这件事写在 `LandcPlan/04-decisions.md` D064 的「边界」里。
