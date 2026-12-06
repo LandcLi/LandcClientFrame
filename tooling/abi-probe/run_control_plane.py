@@ -122,15 +122,24 @@ check("改主体（合法 base64，签名不动）-> 没有 ctx", ctx is None or
 check("改主体的码（201）", code, 201)
 print(f"      原因：{text}")
 
-# 顺带：改末字符（只动 base64 填充位）也必须被拒。
+# 顺带两条确定性的单点断言，分别打两个不同的机制：
 #
-# **注意这条测的是什么**：我一开始注释写「测解码器严格性」，是错的 ——
-# 变异 M4（跳过验签）下它照样红，说明 base64 crate 接受非规范尾位、解出了一份
-# 不同的签名字节，是**签名**把它拒掉的。所以这条真正测的是
-# 「签名覆盖到 sig 段的每一个比特」，不是解码器。
-noncanonical = ticket[:-1] + (b"A" if ticket[-1:] != b"A" else b"B")
-ctx, code, _ = verify_coded(noncanonical, pk, now, 0)
-check("非规范 base64 -> 没有 ctx", ctx is None or ctx == 0, True)
+# 1) 改签名段**第一个字符**（6 个有效位全变）-> 必须拒。这测签名。
+# 2) 塞一个非 base64url 字符（`!`）-> 必须拒。这测解码器。
+#
+# 为什么不用「改最后一个字符」：base64 末字符只有部分位是有效位，改它**可能**只动了
+# 填充位、解出的字节与原来相同 —— 那这条断言的结果就取决于那一瞬间票串长什么样，
+# 是**不确定的测试**。第一版就是这么写的，跑 M4（跳过验签）时它会随机地绿或红。
+sig_tampered = (
+    payload_b64 + b"."
+    + (b"B" if sig_b64[0:1] != b"B" else b"C") + sig_b64[1:]
+)
+ctx, code, _ = verify_coded(sig_tampered, pk, now, 0)
+check("改签名首字符（有效位）-> 没有 ctx", ctx is None or ctx == 0, True)
+
+invalid_char = payload_b64 + b".!" + sig_b64[1:]
+ctx, code, _ = verify_coded(invalid_char, pk, now, 0)
+check("非 base64url 字符 -> 没有 ctx", ctx is None or ctx == 0, True)
 
 # ---- 5. 过期：now 推到 2 小时后（票 1 小时有效）----
 ctx, code, text = verify_coded(ticket, pk, now + 7200, 0)
