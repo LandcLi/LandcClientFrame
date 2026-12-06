@@ -8,6 +8,13 @@
 判据（可失败）：
   1. 两个产物里 frame_* 的符号集合**完全相等**（不是包含关系）
   2. 集合不能为空（否则「都没导出」也能通过 —— 空集是这类断言最常见的假绿）
+  3. 两个集合都等于 `expected_symbols.txt` 的**快照**
+
+第 3 条是补第 1 条的盲区：只比「两端相等」时，如果两边**同时少了一个符号**
+（比如某人删了一个 `#[no_mangle]` 并重编了两端），第 1 条照样绿。
+那才是最难发现的退化 —— 契约少了一格，但没有任何一端「不一致」。
+
+改 `expected_symbols.txt` 等于改对外契约，要在 `LandcPlan` 记一条。
 
 跑法：
   cargo build --offline
@@ -26,6 +33,18 @@ import sys
 HERE = pathlib.Path(__file__).parent
 WIN_DLL = HERE / "target" / "debug" / "abi_probe.dll"
 AND_SO = HERE / "target" / "aarch64-linux-android" / "release" / "libabi_probe.so"
+EXPECTED = HERE / "expected_symbols.txt"
+
+
+def read_expected():
+    if not EXPECTED.exists():
+        sys.exit(f"缺快照：{EXPECTED}")
+    names = set()
+    for line in EXPECTED.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if line and not line.startswith("#"):
+            names.add(line)
+    return names
 
 
 def find_readobj():
@@ -56,6 +75,7 @@ def main():
 
     win = exported(readobj, "--coff-exports", WIN_DLL)
     andr = exported(readobj, "--dyn-symbols", AND_SO)
+    expected = read_expected()
 
     ok = True
 
@@ -63,12 +83,16 @@ def main():
     if not win or not andr:
         print(f"FAIL  导出集为空：windows={len(win)} android={len(andr)} —— 这不是通过")
         ok = False
+    if not expected:
+        print("FAIL  快照是空的 —— 改快照不能是「清空它」")
+        ok = False
 
     only_win = sorted(win - andr)
     only_and = sorted(andr - win)
 
     print(f"windows  frame_* = {len(win)}")
     print(f"android  frame_* = {len(andr)}")
+    print(f"expected frame_* = {len(expected)}")
     if only_win:
         print(f"FAIL  只在 Windows 有：{only_win}")
         ok = False
@@ -76,14 +100,19 @@ def main():
         print(f"FAIL  只在 Android 有：{only_and}")
         ok = False
 
-    # 交集也得非空：两集合相等但都空的情形上面已经拦了，这里防「只相等在 1 个符号上」
-    common = win & andr
-    if len(common) < 5:
-        print(f"FAIL  共同符号只有 {len(common)} 个 —— 太少，不足以说明「同契约」")
+    # 判据 3：共同缺失。两端同时少一个符号时，上面两条都绿 —— 只有这条会红。
+    missing = sorted(expected - win)
+    extra = sorted(win - expected)
+    if missing:
+        print(f"FAIL  快照里有、产物里没有（契约少了一格）：{missing}")
+        ok = False
+    if extra:
+        print(f"FAIL  产物里有、快照里没有（未登记的导出）：{extra}")
+        print("      新增导出请在 expected_symbols.txt 登记，并在 LandcPlan 记一条。")
         ok = False
 
     if ok:
-        print(f"\n[通过] 两端导出同一组 {len(common)} 个符号，逐一对齐")
+        print(f"\n[通过] 两端导出同一组 {len(win)} 个符号，且与快照逐一相符")
     return 0 if ok else 1
 
 
