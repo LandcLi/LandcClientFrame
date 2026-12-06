@@ -42,6 +42,15 @@ fn 票没覆盖的资源是_denied_不是_all() {
         ReadScope::Denied,
         "没覆盖 = 一条都不给。把它当 All 就是 D021 那个真洞"
     );
+    // 连资源表里都没有的名字也必须 Denied —— 这一条是被变异逼出来的：
+    // `scope()` 里原来写着 `unwrap_or(ReadScope::All)`，而上面的两条断言都撞不到它
+    // （表里声明过的资源一定在 `scopes` 里，只是值可能是 Denied）。也就是说
+    // 「查一个没声明过的资源」会拿到全权，而当时没有任何断言量到这条路径。
+    assert_eq!(
+        bounds.scope(Resource::new("从未在任何地方声明过")),
+        ReadScope::Denied,
+        "查表外资源拿到 All = 越权"
+    );
     assert!(!bounds.is_unbounded());
 }
 
