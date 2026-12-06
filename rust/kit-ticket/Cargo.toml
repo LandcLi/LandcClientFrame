@@ -18,3 +18,7 @@ ed25519-dalek = { workspace = true, optional = true }
 
 [dev-dependencies]
 ed25519-dalek = { workspace = true }
+# 只为一件事：断言「票的码（2xx）与 core 的码（1xx）不重叠」。
+# kit-err 是零依赖的 43 行 crate，且方向正确（控制平面可以依赖数据平面的错误类型，
+# 反过来不行）。
+kit-err = { workspace = true }

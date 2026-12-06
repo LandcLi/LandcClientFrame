@@ -473,6 +473,50 @@ pub enum DenyReason {
     Unavailable { detail: String },
 }
 
+impl DenyReason {
+    /// 稳定的数字码。**只增不改**：已发布的数字永不重用、永不重排。
+    ///
+    /// # 为什么这个数字必须在 kit 里，而不是在调用方
+    ///
+    /// D069 实测过：一个 `extern "C"` 薄壳要在 C 侧给出原因码，只能在薄壳里
+    /// `match` 六个变体 —— 编译得过、跑得对，但**数字语义的权威落到了薄壳里**。
+    /// 换个人写另一份薄壳，完全可以把 `Expired` 定成 5、`NotCovered` 定成 2，
+    /// 同一张票在两种 ABI 上报不同的码，而两边都不算错。
+    ///
+    /// 所以数字由这里定义，薄壳只转发。判据不是「有码」，是
+    /// **「除本文件外没有任何地方定义这些数字」**。
+    ///
+    /// # 为什么从 2xx 开始
+    ///
+    /// 码要**自带域信息**，否则 C 侧拿到 `1` 分不清是「文件不存在」还是「票格式错」——
+    /// `CoreError` 也在发码。分段后单看数字就知道该去问哪一层：
+    ///
+    /// | 段 | 域 |
+    /// |---|---|
+    /// | `0` | 成功 |
+    /// | `1xx` | 数据平面（`CoreError`：文件 / 解码 / 参数） |
+    /// | `2xx` | 控制平面（本函数：票与权限） |
+    /// | `3xx` | 预留给宿主 / 加载器 |
+    pub fn code(&self) -> u32 {
+        match self {
+            DenyReason::Malformed { .. } => 201,
+            DenyReason::Expired => 202,
+            DenyReason::Revoked => 203,
+            DenyReason::SubjectMismatch => 204,
+            DenyReason::NotCovered { .. } => 205,
+            DenyReason::Unavailable { .. } => 206,
+        }
+    }
+
+    /// 该不该重试。`Unavailable` 重试即可；`Expired` / `Revoked` 要重签。
+    ///
+    /// 这是 `code()` 之外唯一能让调用方**不看字符串**就分支的维度 ——
+    /// 「过期」与「不可用」的处置完全相反，挤进一个码会让 agent 重试一张死票。
+    pub fn retryable(&self) -> bool {
+        matches!(self, DenyReason::Unavailable { .. })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Denied {
     pub reason: DenyReason,
@@ -494,8 +538,13 @@ fn next_request_id() -> String {
 
 impl Denied {
     pub fn new(reason: DenyReason) -> Self {
-        let retryable = matches!(reason, DenyReason::Unavailable { .. });
+        let retryable = reason.retryable();
         Self { reason, request_id: next_request_id(), retryable }
+    }
+
+    /// 转发 `reason.code()`。**不要在别处再写一份映射** —— 见 `DenyReason::code` 的注释。
+    pub fn code(&self) -> u32 {
+        self.reason.code()
     }
 }
 

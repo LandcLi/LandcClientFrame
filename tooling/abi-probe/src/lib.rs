@@ -312,16 +312,14 @@ pub extern "C" fn frame_denied_retryable(d: *const c_void) -> c_int {
     d.retryable as c_int
 }
 
-/// **这就是「包不住」的物证**：要在 C 侧拿到原因码，薄壳必须把 6 个变体抄一遍。
+/// **历史证据**：补 `DenyReason::code()` 之前，薄壳只能把 6 个变体抄一遍。
 ///
-/// 抄的后果有两个，一好一坏，而坏的那个是决定性的：
-/// - 好：kit 加第 7 个变体时，这里的 `match` 缺分支 → **编译错误**，跑不掉。
-/// - 坏：`1..6` 这些数字的**语义权威在薄壳里，不在 kit 里**。换一个团队写另一份薄壳，
-///   完全可能把 Expired 定成 5、把 NotCovered 定成 2 —— 同一张票在两种 ABI 上
-///   报不同的码，而两边都不算「错」。
+/// 这个函数保留下来，不是为了用，是为了让「为什么数字必须在 kit 里」有个物证 ——
+/// 它编译得过、跑得对，`1..6` 看起来也很自然。问题不在代码，在**权威**：
+/// 换个人写另一份薄壳，完全可以把 `Expired` 定成 5、把 `NotCovered` 定成 2，
+/// 同一张票在两种 ABI 上报不同的码，而两边都不算「错」。
 ///
-/// 所以数字必须由 kit 定义（`DenyReason::code()`），薄壳只做 `d.code()` 的转发。
-/// 这就是 D068 判据里「错误用 code」那半句为什么是硬要求，而不是风格建议。
+/// 现在 kit 有了 `code()`，新代码只该用下面的 `frame_denied_code`。
 #[no_mangle]
 pub extern "C" fn frame_denied_kind_borrowed_from_shell(d: *const c_void) -> u8 {
     if d.is_null() {
@@ -336,6 +334,31 @@ pub extern "C" fn frame_denied_kind_borrowed_from_shell(d: *const c_void) -> u8 
         DenyReason::NotCovered { .. } => 5,
         DenyReason::Unavailable { .. } => 6,
     }
+}
+
+/// 补齐 `code()` 之后的正确形态：**一行转发**。数字语义在 kit，薄壳不持有一份。
+#[no_mangle]
+pub extern "C" fn frame_denied_code(d: *const c_void) -> u32 {
+    if d.is_null() {
+        return 0;
+    }
+    let d = unsafe { &*(d as *const Denied) };
+    d.code()
+}
+
+/// C 侧拿不到 `Denied` 的构造方式（它是 Rust 类型），所以给一个取样口：
+/// 返回 `Denied::new(Expired).code()`，用来验证「码真的过得了 ABI」。
+#[no_mangle]
+pub extern "C" fn frame_probe_expired_code() -> u32 {
+    Denied::new(DenyReason::Expired).code()
+}
+
+/// 同一个取样口的另一头：`Unavailable` 必须可重试，且码不同。
+#[no_mangle]
+pub extern "C" fn frame_probe_unavailable_is_retryable() -> c_int {
+    let d = Denied::new(DenyReason::Unavailable { detail: "down".into() });
+    assert_eq!(d.code(), 206);
+    d.retryable as c_int
 }
 
 // ---------- 6. kit-http：泛型 `R: BufRead` 用 Cursor 具体化 ----------

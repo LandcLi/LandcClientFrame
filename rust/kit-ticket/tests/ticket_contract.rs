@@ -103,3 +103,92 @@ fn 不带票的归属是共享常量_带票才是_on_behalf_of() {
     assert_eq!(as_user.owner(), "u-1");
     assert!(as_user.owner_filter().is_none(), "系统身份不过滤，读得到全部");
 }
+
+// ---------------- 错误码（D069） ----------------
+
+/// 六个码**写死**，不许改：它们是对外 ABI 的一部分，改一个就等于给所有薄壳换语义。
+///
+/// 这条断言的价值不在「跑得过」，在于**重排会红**。把 `Expired` 和 `Revoked`
+/// 的位置对调（一个真实的、看起来无害的「整理代码」动作），下面就会失败。
+#[test]
+fn 六种拒因的码是稳定的数字_且互不相同() {
+    use kit_ticket::DenyReason;
+
+    let all = [
+        (DenyReason::Malformed { detail: "x".into() }, 201u32),
+        (DenyReason::Expired, 202),
+        (DenyReason::Revoked, 203),
+        (DenyReason::SubjectMismatch, 204),
+        (DenyReason::NotCovered { resource: bookmark(), action: Action::Read }, 205),
+        (DenyReason::Unavailable { detail: "x".into() }, 206),
+    ];
+
+    let mut seen = std::collections::HashSet::new();
+    for (reason, expected) in &all {
+        assert_eq!(reason.code(), *expected, "码被改了：{reason:?}");
+        assert!(seen.insert(*expected), "码重复：{expected} 出现两次");
+    }
+    assert_eq!(seen.len(), 6);
+}
+
+#[test]
+fn 码自带域信息_控制平面在_2xx_数据平面在_1xx() {
+    use kit_ticket::DenyReason;
+
+    let reasons = [
+        DenyReason::Malformed { detail: "x".into() },
+        DenyReason::Expired,
+        DenyReason::Revoked,
+        DenyReason::SubjectMismatch,
+        DenyReason::NotCovered { resource: bookmark(), action: Action::Read },
+        DenyReason::Unavailable { detail: "x".into() },
+    ];
+    for r in &reasons {
+        let c = r.code();
+        assert!((200..300).contains(&c), "票的码必须在 2xx 段，实际 {c}：{r:?}");
+    }
+
+    // 数据平面那一段由 kit-err 定义；这里只验**两段不重叠**，
+    // 否则 C 侧拿一个码分不清该问哪一层。
+    let core_codes = [
+        kit_err::CoreError::NotFound("x".into()).code(),
+        kit_err::CoreError::Invalid("x".into()).code(),
+        kit_err::CoreError::Io("x".into()).code(),
+        kit_err::CoreError::Decode("x".into()).code(),
+    ];
+    for c in core_codes {
+        assert!((100..200).contains(&c), "core 的码必须在 1xx 段，实际 {c}");
+        assert!(!(200..300).contains(&c), "两段重叠了：{c}");
+    }
+}
+
+#[test]
+fn 只有不可达可重试_过期与撤销要重签() {
+    use kit_ticket::{Denied, DenyReason};
+
+    // 「过期」与「不可达」的处置完全相反：前者重签，后者重试。
+    // 挤成一个码会让 agent 去重试一张死票，或去重签一张本来好的票。
+    let retry = Denied::new(DenyReason::Unavailable { detail: "db down".into() });
+    assert!(retry.retryable);
+    assert_eq!(retry.code(), 206);
+
+    for reason in [
+        DenyReason::Expired,
+        DenyReason::Revoked,
+        DenyReason::SubjectMismatch,
+        DenyReason::Malformed { detail: "x".into() },
+        DenyReason::NotCovered { resource: bookmark(), action: Action::Read },
+    ] {
+        let d = Denied::new(reason);
+        assert!(!d.retryable, "只有 Unavailable 可重试，实际可重试：{:?}", d.reason);
+    }
+}
+
+#[test]
+fn denied_的码就是_reason_的码_薄壳可以只转发() {
+    use kit_ticket::{Denied, DenyReason};
+
+    let d = Denied::new(DenyReason::Expired);
+    assert_eq!(d.code(), d.reason.code());
+    assert_eq!(d.code(), 202);
+}

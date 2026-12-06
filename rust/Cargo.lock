@@ -187,6 +187,7 @@ version = "0.1.0"
 dependencies = [
  "base64",
  "ed25519-dalek",
+ "kit-err",
  "serde",
  "serde_json",
 ]

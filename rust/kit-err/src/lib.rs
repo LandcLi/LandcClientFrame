@@ -13,6 +13,27 @@ impl CoreError {
     pub fn not_found(what: &str, id: &str) -> Self {
         CoreError::NotFound(format!("{what} 不存在: {id}"))
     }
+
+    /// 稳定的数字码。**只增不改**：已发布的数字永不重用、永不重排。
+    ///
+    /// # 为什么在 1xx 段
+    ///
+    /// 码要**自带域信息**。`kit-ticket` 的 `DenyReason::code()` 在 2xx 段，
+    /// 分段之后 C 侧拿到一个数字就知道该去问哪一层，不需要额外传 domain。
+    /// 0 保留给成功。3xx 留给将来的宿主 / 加载器。
+    ///
+    /// # 为什么数字必须在这里，不在调用方
+    ///
+    /// 同 `DenyReason::code()` 的理由（D069）：薄壳自己 `match` 会编译得过、跑得对，
+    /// 但**语义权威被复制到了薄壳里**，两份薄壳可以定出不同的数字。
+    pub fn code(&self) -> u32 {
+        match self {
+            CoreError::NotFound(_) => 101,
+            CoreError::Invalid(_) => 102,
+            CoreError::Io(_) => 103,
+            CoreError::Decode(_) => 104,
+        }
+    }
 }
 
 impl fmt::Display for CoreError {

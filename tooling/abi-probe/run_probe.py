@@ -58,3 +58,14 @@ print(f"scope(note)     = {scope.value} (0=Denied) —— 表外资源不放大"
 assert scope.value == 0
 
 print("\n[全部通过] 三条能力经 C ABI 真跑起来了，不是只编过")
+
+# 4) 错误码：补 DenyReason::code() 之后，薄壳只转发，数字过得了 ABI
+lib.frame_probe_expired_code.restype = ctypes.c_uint32
+lib.frame_probe_unavailable_is_retryable.restype = ctypes.c_int
+code = lib.frame_probe_expired_code()
+print("expired code  =", code, "(202 期望)")
+assert code == 202, f"码没通过 ABI 或定义变了：{code}"
+retry = lib.frame_probe_unavailable_is_retryable()
+print("unavailable   =", "retryable" if retry == 1 else "NOT retryable")
+assert retry == 1, "Unavailable 必须可重试"
+print("\n[错误码] 数字由 kit 定义（2xx 段），薄壳一行转发，无第二份映射")
