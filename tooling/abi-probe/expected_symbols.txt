@@ -25,6 +25,7 @@ frame_request_body
 frame_request_free
 frame_request_path
 frame_request_query
+frame_simulate_host_call
 frame_store_count
 frame_store_push
 frame_str_free

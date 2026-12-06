@@ -616,3 +616,45 @@ pub extern "C" fn frame_probe_borrowed_matches_code() -> c_int {
     }
     1
 }
+
+// ---------------- 照抄 ABI v3 的 host_call 形状 ----------------
+//
+// D072 只说「宿主传函数指针进插件、插件回调」这个大方向。但 `LandcXiAnHost` 的
+// `host_call_fn` 有一个**具体形状**（host_api.rs:112）：
+//
+//     unsafe extern "C" fn(ctx: *mut c_void, method: *const c_char, params: *const c_char,
+//                          out: *mut c_char, out_len: usize) -> usize
+//
+// 注意最后两个参数：**宿主往插件给的 buffer 里写，返回写进去的字节数**。
+// 这跟「回调返回一个 int」是两件事 —— 它要求宿主侧能**写一块 Rust 给的裸内存**。
+//
+// 为什么必须单独验：D070 拍定移动端宿主用 Flutter，那么**宿主侧要由 Dart 实现这个函数**。
+// 之前的 `frame_call_back` 只验了「Dart 返回 int」，`frame_call_back_with_str` 只验了
+// 「Dart 读 Rust 传的字符串」—— 都**没有**验「Dart 往 out 里写」。缺的正是这一块。
+//
+// 还有一个契约细节：返回 0 是**合法的**（写了 0 字节），所以「没传回调」不能用 0 表示。
+// 这里用 `usize::MAX`，并在文档里写清楚 —— 真接 ABI v3 时要跟 XiAnHost 核对它怎么表示错误。
+
+/// 完全复刻 `HostCallFn` 的签名，把调用转发给宿主侧传进来的实现。
+#[no_mangle]
+pub extern "C" fn frame_simulate_host_call(
+    cb: Option<
+        extern "C" fn(
+            ctx: *mut c_void,
+            method: *const c_char,
+            params: *const c_char,
+            out: *mut c_char,
+            out_len: usize,
+        ) -> usize,
+    >,
+    ctx: *mut c_void,
+    method: *const c_char,
+    params: *const c_char,
+    out: *mut c_char,
+    out_len: usize,
+) -> usize {
+    match cb {
+        Some(f) => f(ctx, method, params, out, out_len),
+        None => usize::MAX,
+    }
+}

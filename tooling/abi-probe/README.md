@@ -15,6 +15,8 @@ D068 写下一条判据：*`LandcClientFrame` 的每个能力都要能被 `exter
 - `run_control_plane.py`：**造一张真票**再经 C ABI 验回来 —— 验签 / 撤销 / 归属 / 覆盖 / 四种拒因
 - `ffi_probe.dart`：**Dart 侧**能不能加载 cdylib、能不能被 Rust 回调（甲方 2026-12-06
   拍定「移动端用 Flutter、两端 UI 分开、核心用 Rust」后的技术前提）
+- `host_call_probe.dart`：**Dart 能不能当 ABI v3 的宿主** —— 照抄 `HostCallFn` 的签名，
+  由 Dart 实现「按 method 分派、往 Rust 给的 buffer 写、返回写入长度」
 - `same_symbols.py`：Windows `.dll` 与 Android `.so` 的导出面必须逐一对齐
 
 ## 怎么跑
@@ -31,6 +33,7 @@ python run_control_plane.py
 # 3. 用 Dart 当外部调用方（模拟 Flutter 宿主）
 #    Windows 上 dart 在 Flutter SDK 里：$FLUTTER_ROOT/bin/cache/dart-sdk/bin/dart.exe
 dart run ffi_probe.dart
+dart run host_call_probe.dart
 
 # 4. 两端导出面一致（需要先编 Android 目标）
 cargo build --target aarch64-linux-android --release --offline
