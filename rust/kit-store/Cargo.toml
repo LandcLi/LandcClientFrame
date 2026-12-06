@@ -1,0 +1,14 @@
+[package]
+name = "kit-store"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "原子写 / 备份轮换 / 损坏恢复 / 三向合并 —— 应用无关的那一半数据平面"
+
+[dependencies]
+kit-err = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }

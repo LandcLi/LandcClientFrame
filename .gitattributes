@@ -1,0 +1,10 @@
+# 交付物会被别的机器执行，换行符不能靠 checkout 时的本机配置（D062）。
+* text=auto eol=lf
+*.sh    text eol=lf
+*.rs    text eol=lf
+*.md    text eol=lf
+*.toml  text eol=lf
+*.cmd   text eol=crlf
+*.bat   text eol=crlf
+*.exe   binary
+*.apk   binary

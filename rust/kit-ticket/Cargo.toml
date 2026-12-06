@@ -1,0 +1,20 @@
+[package]
+name = "kit-ticket"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "票：验签 / 撤销 / 归属 —— 应用无关的那一半控制平面"
+
+[features]
+default = ["ed25519"]
+# 不带密码学依赖的构建（宿主自己提供 `SignatureVerifier`）。
+ed25519 = ["dep:ed25519-dalek"]
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+base64 = { workspace = true }
+ed25519-dalek = { workspace = true, optional = true }
+
+[dev-dependencies]
+ed25519-dalek = { workspace = true }

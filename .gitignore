@@ -1,0 +1,10 @@
+# Rust 产物
+rust/target/
+
+# 交付包（由脚本生成，不进仓库）
+dist/
+
+# 编辑器/系统垃圾
+.DS_Store
+Thumbs.db
+*.swp
