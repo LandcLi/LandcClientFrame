@@ -1,0 +1,60 @@
+"""把 abi_probe.dll 当外部程序来用：只认 C ABI，不认 Rust。"""
+import ctypes, os, pathlib, tempfile
+
+DLL = str(pathlib.Path(__file__).parent / "target" / "debug" / "abi_probe.dll")
+lib = ctypes.CDLL(DLL)
+lib.frame_store_count.restype = ctypes.c_int
+lib.frame_store_push.restype = ctypes.c_int
+lib.frame_store_push.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
+lib.frame_store_count.argtypes = [ctypes.c_char_p]
+lib.frame_lock_acquire.restype = ctypes.c_void_p
+lib.frame_lock_acquire.argtypes = [ctypes.c_char_p]
+lib.frame_lock_release.argtypes = [ctypes.c_void_p]
+lib.frame_bounds_scope.restype = ctypes.c_int
+lib.frame_bounds_scope.argtypes = [ctypes.c_void_p, ctypes.c_char_p,
+                                   ctypes.POINTER(ctypes.c_ubyte), ctypes.POINTER(ctypes.c_uint32)]
+lib.frame_bounds_manual_one.restype = ctypes.c_void_p
+lib.frame_bounds_manual_one.argtypes = [ctypes.c_char_p, ctypes.c_ubyte, ctypes.c_uint32]
+lib.frame_bounds_free.argtypes = [ctypes.c_void_p]
+lib.frame_str_free.argtypes = [ctypes.c_void_p]
+
+tmp = tempfile.mkdtemp()
+store = os.path.join(tmp, "probe.json").encode()
+
+# 1) 泛型具体化：save<T> / load_or_bootstrap<T> 经薄壳能真落盘
+print("count(empty) =", lib.frame_store_count(store))
+for s in (b"a", b"b", b"c"):
+    rc = lib.frame_store_push(store, s)
+    assert rc == 0, f"push rc={rc}"
+print("count(3)     =", lib.frame_store_count(store))
+assert lib.frame_store_count(store) == 3
+size = os.path.getsize(store)
+print("file bytes   =", size, "(真落盘)")
+
+# 2) WriteLock：RAII Drop → 显式 release
+lock = lib.frame_lock_acquire(store)
+assert lock, "acquire 失败"
+print("lock ptr     =", hex(lock))
+lib.frame_lock_release(lock)
+again = lib.frame_lock_acquire(store)
+assert again, "release 之后拿不到锁 —— Drop 没被显式化"
+lib.frame_lock_release(again)
+print("lock release = ok（释放后可重入）")
+
+# 3) ReadBounds：手写一条范围，再按名字查回来
+b = lib.frame_bounds_manual_one(b"bookmark", 2, 30)  # 2 = Since, 30 天
+assert b
+scope = ctypes.c_ubyte(255)
+days = ctypes.c_uint32(0)
+rc = lib.frame_bounds_scope(b, b"bookmark", ctypes.byref(scope), ctypes.byref(days))
+assert rc == 0
+print(f"scope(bookmark) = {scope.value} (2=Since), days={days.value}")
+assert scope.value == 2 and days.value == 30
+
+# 关键：表里没有的资源必须是 Denied(0)，不是 All(1)
+rc = lib.frame_bounds_scope(b, b"note", ctypes.byref(scope), ctypes.byref(days))
+assert rc == 0
+print(f"scope(note)     = {scope.value} (0=Denied) —— 表外资源不放大")
+assert scope.value == 0
+
+print("\n[全部通过] 三条能力经 C ABI 真跑起来了，不是只编过")

@@ -1,5 +1,6 @@
 # Rust 产物
 rust/target/
+tooling/abi-probe/target/
 
 # 交付包（由脚本生成，不进仓库）
 dist/

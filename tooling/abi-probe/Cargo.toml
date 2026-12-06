@@ -1,0 +1,22 @@
+[package]
+name = "abi-probe"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# 独立 workspace：不被 rust/Cargo.toml 的 members 吸入，也不参与任何构建。
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+kit-err = { path = "../../rust/kit-err" }
+kit-store = { path = "../../rust/kit-store" }
+kit-http = { path = "../../rust/kit-http" }
+kit-ticket = { path = "../../rust/kit-ticket" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.dev]
+debug = false

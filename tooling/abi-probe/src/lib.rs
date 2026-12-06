@@ -1,0 +1,398 @@
+//! D068 判据探针：把 `LandcClientFrame` 的能力用 `extern "C"` 薄壳包一遍。
+//!
+//! 目的**不是**产出可用的 ABI，而是回答一个问题：
+//! 「不改 kit 实现，能不能包住？」包住一条，判据在那一格成立；
+//! 包不住的地方，就是将来做模块导出形态要返工的清单。
+//!
+//! 编译通过 = 能包住。**能编过不等于设计对了**，所以每条都注明代价。
+
+use std::ffi::{CStr, CString};
+use std::os::raw::{c_char, c_int, c_void};
+use std::path::Path;
+
+use kit_store::{load_or_bootstrap, save, PersistStore, WriteLock};
+use kit_ticket::{
+    ed25519, Action, AuthContext, Denied, DenyReason, ReadBounds, ReadScope, Resource,
+    RevocationList,
+};
+
+use serde::{Deserialize, Serialize};
+
+// ---------- 通用：字符串出参 ----------
+// 判据原文「不把 Rust 生命周期泄进签名」。kit 的 `fn subject_id(&self) -> &str` 是借用，
+// C 侧拿不住。薄壳做法：复制成 owned `CString`，caller 必须调 `frame_str_free`。
+// 代价：多一次分配 + 一条「谁 free」的约定（C ABI 的固有成本，不是 kit 的缺陷）。
+
+#[no_mangle]
+pub extern "C" fn frame_str_free(p: *mut c_char) {
+    if !p.is_null() {
+        unsafe { drop(CString::from_raw(p)) }
+    }
+}
+
+unsafe fn cstr<'a>(p: *const c_char) -> Option<&'a str> {
+    if p.is_null() {
+        return None;
+    }
+    CStr::from_ptr(p).to_str().ok()
+}
+
+fn out_str(s: &str) -> *mut c_char {
+    CString::new(s).map(CString::into_raw).unwrap_or(std::ptr::null_mut())
+}
+
+// ---------- 1. 验签：trait 对象 → 函数指针适配 ----------
+
+struct CRevocations {
+    f: extern "C" fn(*const c_char) -> c_int,
+}
+
+impl RevocationList for CRevocations {
+    fn is_revoked(&self, nonce: &str) -> Result<bool, String> {
+        let c = CString::new(nonce).map_err(|e| e.to_string())?;
+        match (self.f)(c.as_ptr()) {
+            0 => Ok(false),
+            1 => Ok(true),
+            _ => Err("撤销表不可达".into()),
+        }
+    }
+}
+
+/// 验签 + 撤销 → opaque `AuthContext`。null = 失败。
+///
+/// # 包住了，但代价要写明
+/// - `&dyn RevocationList` 用函数指针适配，**不改 kit**；✅
+/// - 返回 `Box::into_raw`，caller 必须 `frame_auth_free`；⚠️ 忘了就泄漏
+/// - 失败只能给「null」，**给不出原因** → 见第 6 节
+#[no_mangle]
+pub extern "C" fn frame_auth_from_ticket(
+    raw: *const c_char,
+    pubkey_hex: *const c_char,
+    now_secs: i64,
+    is_revoked_fn: extern "C" fn(*const c_char) -> c_int,
+) -> *mut c_void {
+    let (Some(raw), Some(pk)) = (unsafe { cstr(raw) }, unsafe { cstr(pubkey_hex) }) else {
+        return std::ptr::null_mut();
+    };
+    let Ok(verifier) = ed25519::Verifier::from_hex(pk) else {
+        return std::ptr::null_mut();
+    };
+    let Ok(ticket) = kit_ticket::verify_ticket(raw, &verifier, now_secs) else {
+        return std::ptr::null_mut();
+    };
+    let rev = CRevocations { f: is_revoked_fn };
+    match AuthContext::from_ticket(ticket, &rev) {
+        Ok(ctx) => Box::into_raw(Box::new(ctx)) as *mut c_void,
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn frame_auth_free(p: *mut c_void) {
+    if !p.is_null() {
+        unsafe { drop(Box::from_raw(p as *mut AuthContext)) }
+    }
+}
+
+/// `subject_id(&self) -> &str`：借用 → owned。✅ 能包住。
+#[no_mangle]
+pub extern "C" fn frame_auth_subject_id(p: *const c_void) -> *mut c_char {
+    if p.is_null() {
+        return std::ptr::null_mut();
+    }
+    let ctx = unsafe { &*(p as *const AuthContext) };
+    out_str(ctx.subject_id())
+}
+
+/// `owner()` 同理。**注意语义**：这是「数据归谁」，与 `subject_id` 不是一回事。
+#[no_mangle]
+pub extern "C" fn frame_auth_owner(p: *const c_void) -> *mut c_char {
+    if p.is_null() {
+        return std::ptr::null_mut();
+    }
+    let ctx = unsafe { &*(p as *const AuthContext) };
+    out_str(ctx.owner())
+}
+
+fn parse_action(s: &str) -> Option<Action> {
+    // kit 只有 `Action::as_str`，没有 `from_str`。薄壳里这 3 个分支是**第二份小定义**，
+    // 可接受（枚举稳定、纯字符串映射），但记在这里：多了就该让 kit 提供 `from_str`。
+    match s {
+        "read" => Some(Action::Read),
+        "write" => Some(Action::Write),
+        "delete" => Some(Action::Delete),
+        _ => None,
+    }
+}
+
+/// `allows(resource, action)`：0 = 允许，1 = 拒绝，-1 = 参数错。
+#[no_mangle]
+pub extern "C" fn frame_auth_allows(
+    p: *const c_void,
+    resource: *const c_char,
+    action: *const c_char,
+) -> c_int {
+    if p.is_null() {
+        return -1;
+    }
+    let ctx = unsafe { &*(p as *const AuthContext) };
+    let (Some(res), Some(act)) = (unsafe { cstr(resource) }, unsafe { cstr(action) }) else {
+        return -1;
+    };
+    let Some(action) = parse_action(act) else { return -1 };
+    match ctx.allows(Resource::new(res), action) {
+        Ok(()) => 0,
+        Err(_) => 1,
+    }
+}
+
+// ---------- 2. ReadBounds：**这一格只能按名字查，遍历不了** ----------
+//
+// 实测：`ReadBounds { from_ticket, scopes: Vec<(Resource, ReadScope)> }`，
+// `scopes` 私有，对外只有 `scope(Resource)` / `is_unbounded()` / `is_from_ticket()`。
+// **没有任何「列出资源」的入口。**
+//
+// 结论：C 侧若想知道「这张票覆盖了哪几个资源」，必须自己带一张资源表逐个问。
+// 这与 `Resource` 是开放名的设计**一致**（kit 不认识任何应用），
+// 但意味着 ABI 上不能有「枚举读范围」的接口，只能有「查某一个」的接口。
+
+/// 查一个资源的可见范围。`out_scope`：0=Denied 1=All 2=Since；`out_days` 仅 2 有效。
+#[no_mangle]
+pub extern "C" fn frame_bounds_scope(
+    p: *const c_void,
+    resource: *const c_char,
+    out_scope: *mut u8,
+    out_days: *mut u32,
+) -> c_int {
+    if p.is_null() || out_scope.is_null() {
+        return -1;
+    }
+    let Some(name) = (unsafe { cstr(resource) }) else { return -1 };
+    let b = unsafe { &*(p as *const ReadBounds) };
+    unsafe {
+        match b.scope(Resource::new(name)) {
+            ReadScope::Denied => *out_scope = 0,
+            ReadScope::All => *out_scope = 1,
+            ReadScope::Since { days, .. } => {
+                *out_scope = 2;
+                if !out_days.is_null() {
+                    *out_days = days;
+                }
+            }
+        }
+    }
+    0
+}
+
+/// 手写范围：`manual(impl IntoIterator<Item = (Resource, ReadScope)>)` 是泛型入参，
+/// C 侧要「加一条」只能走这个「先建空表再逐条加」的薄壳。✅ 能包住。
+#[no_mangle]
+pub extern "C" fn frame_bounds_manual_one(
+    resource: *const c_char,
+    scope_kind: u8,
+    days: u32,
+) -> *mut c_void {
+    let Some(name) = (unsafe { cstr(resource) }) else { return std::ptr::null_mut() };
+    let scope = match scope_kind {
+        0 => ReadScope::Denied,
+        1 => ReadScope::All,
+        _ => ReadScope::Since { floor: 0, days },
+    };
+    let b = ReadBounds::manual(vec![(Resource::new(name), scope)]);
+    Box::into_raw(Box::new(b)) as *mut c_void
+}
+
+#[no_mangle]
+pub extern "C" fn frame_bounds_free(p: *mut c_void) {
+    if !p.is_null() {
+        unsafe { drop(Box::from_raw(p as *mut ReadBounds)) }
+    }
+}
+
+// ---------- 3. 持久化：泛型 → 应用侧具体化 ----------
+//
+// `save<T: PersistStore>` / `load_or_bootstrap<T>` 是泛型的，C 侧没有 T。
+// **这不是缺陷**：薄壳在应用侧为每个 store 类型生成一份，`T` 在这里具体化。
+// 判据的「不改实现」成立 —— kit 保持泛型，具体化发生在薄壳层。
+// 代价：每个应用、每种 store 各要一组 `frame_store_*`，这正好是「应用自己的类型」该承担的。
+
+#[derive(Serialize, Deserialize, Default)]
+struct ProbeStore {
+    items: Vec<String>,
+}
+
+impl PersistStore for ProbeStore {
+    fn bootstrap() -> Self {
+        ProbeStore { items: Vec::new() }
+    }
+    fn normalize(&mut self) {}
+    fn trace_summary(&self) -> String {
+        format!("items={}", self.items.len())
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn frame_store_count(path: *const c_char) -> c_int {
+    let Some(p) = (unsafe { cstr(path) }) else { return -1 };
+    match load_or_bootstrap::<ProbeStore>(Path::new(p)) {
+        Ok(s) => s.items.len() as c_int,
+        Err(_) => -1,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn frame_store_push(path: *const c_char, item: *const c_char) -> c_int {
+    let (Some(p), Some(it)) = (unsafe { cstr(path) }, unsafe { cstr(item) }) else {
+        return -1;
+    };
+    let mut s = match load_or_bootstrap::<ProbeStore>(Path::new(p)) {
+        Ok(s) => s,
+        Err(_) => return -2,
+    };
+    s.items.push(it.to_string());
+    match save(Path::new(p), &s) {
+        Ok(()) => 0,
+        Err(_) => -3,
+    }
+}
+
+// ---------- 4. 写锁：RAII Drop → 显式 release ----------
+// `WriteLock` 靠 `Drop` 释放。C 侧没有 RAII，必须给出显式 release。
+// 能包住（`drop(Box::from_raw)` 就是 release），代价是**忘了调就占锁到 STALE_LOCK**。
+
+#[no_mangle]
+pub extern "C" fn frame_lock_acquire(path: *const c_char) -> *mut c_void {
+    let Some(p) = (unsafe { cstr(path) }) else { return std::ptr::null_mut() };
+    match WriteLock::acquire(Path::new(p)) {
+        Ok(lock) => Box::into_raw(Box::new(lock)) as *mut c_void,
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn frame_lock_release(p: *mut c_void) {
+    if !p.is_null() {
+        unsafe { drop(Box::from_raw(p as *mut WriteLock)) }
+    }
+}
+
+// ---------- 5. 错误码：**这一格包不住** ----------
+//
+// D068 判据要求「错误用 code + message」。kit 现在只有 message：
+// `CoreError` 4 个变体、`DenyReason` 6 个变体，**都没有 `fn code()`**
+// （`grep -rn "fn code" rust/` 为空 → 0 处）。
+//
+// 薄壳只有两条路，都不合格：
+//   a) 在薄壳里自己 match 枚举 → 第二份定义，违反 D064「只有一份」。
+//      kit 一加变体，薄壳 match 缺分支会编译错误 —— 看似安全，实际是
+//      「薄壳要跟着改」，跨仓库耦合又回来了。
+//   b) 返回固定 -1 → 语义全丢，C 侧分不清「过期」和「不覆盖」。
+//
+// 需要 kit 侧**纯新增**（不破坏现有 API）：
+//     impl DenyReason { pub fn code(&self) -> u32 }   // 6 个稳定数字
+//     impl CoreError  { pub fn code(&self) -> u32 }   // 4 个稳定数字
+
+/// 反面样本：只能把错误降级成人话字符串，C 侧拿到的是文本而不是可分支的码。
+#[no_mangle]
+pub extern "C" fn frame_denied_message(d: *const c_void) -> *mut c_char {
+    if d.is_null() {
+        return std::ptr::null_mut();
+    }
+    let d = unsafe { &*(d as *const Denied) };
+    out_str(&d.to_string())
+}
+
+/// 反面样本：C 侧想按「能不能重试」分支，只能靠 kit 已有的 `retryable` 字段 —— 这一格可以包。
+#[no_mangle]
+pub extern "C" fn frame_denied_retryable(d: *const c_void) -> c_int {
+    if d.is_null() {
+        return -1;
+    }
+    let d = unsafe { &*(d as *const Denied) };
+    d.retryable as c_int
+}
+
+/// **这就是「包不住」的物证**：要在 C 侧拿到原因码，薄壳必须把 6 个变体抄一遍。
+///
+/// 抄的后果有两个，一好一坏，而坏的那个是决定性的：
+/// - 好：kit 加第 7 个变体时，这里的 `match` 缺分支 → **编译错误**，跑不掉。
+/// - 坏：`1..6` 这些数字的**语义权威在薄壳里，不在 kit 里**。换一个团队写另一份薄壳，
+///   完全可能把 Expired 定成 5、把 NotCovered 定成 2 —— 同一张票在两种 ABI 上
+///   报不同的码，而两边都不算「错」。
+///
+/// 所以数字必须由 kit 定义（`DenyReason::code()`），薄壳只做 `d.code()` 的转发。
+/// 这就是 D068 判据里「错误用 code」那半句为什么是硬要求，而不是风格建议。
+#[no_mangle]
+pub extern "C" fn frame_denied_kind_borrowed_from_shell(d: *const c_void) -> u8 {
+    if d.is_null() {
+        return 0;
+    }
+    let d = unsafe { &*(d as *const Denied) };
+    match &d.reason {
+        DenyReason::Malformed { .. } => 1,
+        DenyReason::Expired => 2,
+        DenyReason::Revoked => 3,
+        DenyReason::SubjectMismatch => 4,
+        DenyReason::NotCovered { .. } => 5,
+        DenyReason::Unavailable { .. } => 6,
+    }
+}
+
+// ---------- 6. kit-http：泛型 `R: BufRead` 用 Cursor 具体化 ----------
+//
+// 我一开始以为 `serve<F>(closure)` 包不住，所以整个 crate 该豁免。
+// **实测结论是能包**：`read_request<R: BufRead>` 在薄壳里用 `Cursor<&[u8]>` 具体化，
+// 一行不用改 kit。所以判据不该按 crate 切分，只该按**成本**分档。
+// 这条正好是 kit 最值钱的能力（chunked 解析），必须验到。
+
+#[no_mangle]
+pub extern "C" fn frame_parse_request(data: *const u8, len: usize) -> *mut c_void {
+    if data.is_null() {
+        return std::ptr::null_mut();
+    }
+    let slice = unsafe { std::slice::from_raw_parts(data, len) };
+    let mut cur = std::io::Cursor::new(slice);
+    match kit_http::read_request(&mut cur) {
+        Ok(Some(req)) => Box::into_raw(Box::new(req)) as *mut c_void,
+        _ => std::ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn frame_request_free(p: *mut c_void) {
+    if !p.is_null() {
+        unsafe { drop(Box::from_raw(p as *mut kit_http::Request)) }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn frame_request_path(p: *const c_void) -> *mut c_char {
+    if p.is_null() {
+        return std::ptr::null_mut();
+    }
+    let r = unsafe { &*(p as *const kit_http::Request) };
+    out_str(&r.path)
+}
+
+/// `query(&self) -> Option<&str>`：借用出参 → owned。
+#[no_mangle]
+pub extern "C" fn frame_request_query(p: *const c_void, key: *const c_char) -> *mut c_char {
+    if p.is_null() {
+        return std::ptr::null_mut();
+    }
+    let Some(k) = (unsafe { cstr(key) }) else { return std::ptr::null_mut() };
+    let r = unsafe { &*(p as *const kit_http::Request) };
+    match r.query(k) {
+        Some(v) => out_str(v),
+        None => std::ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn frame_request_body(p: *const c_void) -> *mut c_char {
+    if p.is_null() {
+        return std::ptr::null_mut();
+    }
+    let r = unsafe { &*(p as *const kit_http::Request) };
+    out_str(&r.body_str())
+}
