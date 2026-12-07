@@ -1,0 +1,53 @@
+name: CI
+
+# 这个仓库是三个应用的底座：票验签、原子写、三向合并、HTTP 传输层只在这里有一份。
+# 它坏了不会有人报错 —— 调用方拿到的是「401 令牌无效」或者「数据少了一条」，
+# 排查方向会被引到权限和时钟上去。所以每次 push 必须至少证明：
+# 这几块自己的契约还成立，且**在两个平台上**都成立。
+#
+# 为什么是两平台：`kit-store` 的原子写靠 rename 语义（`.bak` 轮换、半截 tmp 清理），
+# 而 Windows 的 rename 在「目标存在 / 文件被映射」时的行为与 Linux 不同。
+# 只在 Linux 上绿，等于没验过桌面端真正跑的那条路径。
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  contract:
+    name: 契约测试（${{ matrix.os }}）
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      # --locked：Cargo.lock 已入库，依赖版本必须逐字一致，否则会出现
+      # 「同一份代码昨天绿今天红」——这与「代码有 bug」是两件事，别混在一起。
+      - name: cargo test --workspace
+        run: cargo test --workspace --locked
+
+# 已知缺口（写在这里而不是留在脑子里）：
+# 「改 kit 一处 → 应用侧零文件改动」这条判据（README 里的那句）目前**不受本 CI 保护**，
+# 因为 LandcBookmark / LandcReadLater 是私有仓库，`GITHUB_TOKEN` 只能读自己的仓库，
+# 匿名 clone 拿不到。两条出路，任选其一：
+#   1. 配一个只读 PAT secret，本 workflow 加一个 job：把两个应用 clone 到
+#      `$RUNNER_TEMP/eco/` 里与 LandcClientFrame 并排（它们用 ../../LandcClientFrame
+#      的 path 依赖），然后 `cargo check --workspace`；
+#   2. 把这项检查放进两个应用自己的 CI（它们 clone 公开的 ClientFrame 不需要凭证），
+#      代价是只能靠定时任务发现漂移，不是「改坏的当下就红」。
