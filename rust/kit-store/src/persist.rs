@@ -194,8 +194,17 @@ fn load_raw<T: PersistStore>(path: &Path) -> CoreResult<T> {
     // 主文件在、但内容坏了，备份也没救：保留现场再报错，绝不静默清空。
     let corrupt = path.with_extension("corrupt");
     let _ = fs::rename(path, &corrupt);
+    // `first_err` 是 `CoreError`，它的 `Display` **自带分类前缀**（「数据解析失败：」）。
+    // 直接把它拼进一个新的 `Decode` 会被外层 `Display` 再套一层，用户看到的是
+    // 「数据解析失败：数据解析失败：expected value…」—— 这条分支是部署出错时用户
+    // 看到的第一句话，值得说人话。所以 Decode 取内层原文；其它类型保留完整描述
+    // （它们的措辞不是本函数能改写的）。
+    let detail = match first_err {
+        CoreError::Decode(m) => m,
+        other => other.to_string(),
+    };
     Err(CoreError::Decode(format!(
-        "{first_err}（原文件已另存为 {}）",
+        "{detail}（原文件已另存为 {}）",
         corrupt.display()
     )))
 }

@@ -187,3 +187,47 @@ fn 主文件坏了_从备份恢复_只回退一代() {
         "救回来之后主文件要被修好"
     );
 }
+
+#[test]
+fn 主文件和备份都坏_报错带_corrupt_路径_且前缀不重复() {
+    // 这条分支此前**零覆盖**：D059 部署自走时它出现在用户面前，报的是
+    // 「数据解析失败：数据解析失败：expected value…」—— 前缀被套了两层。
+    // 成因：这里用 `format!("{first_err}…")` 拼消息，而 first_err 是
+    // `CoreError::Decode` 的 Display（自带「数据解析失败：」），
+    // 构造出的新 Decode 在 kit-err 的 Display 里又套一层。
+    // 它不影响恢复语义，但它是**部署出错时用户看到的第一句话**。
+    let d = dir("both-corrupt");
+    let p = d.join("doc.json");
+
+    let mut doc: Doc = load_or_bootstrap(&p).unwrap();
+    doc.items.push(Item {
+        id: "a2".into(),
+        title: "有它才看得出备份不是空的".into(),
+        updated_at: 2,
+    });
+    save(&p, &doc).unwrap(); // 主文件 2 条、.bak 1 条，两个文件都真实存在
+
+    let bak = d.join("doc.json.bak");
+    assert!(bak.is_file(), "前提：备份要真的存在，否则走的是 bootstrap 分支");
+
+    std::fs::write(&p, b"garbage-main").unwrap();
+    std::fs::write(&bak, b"garbage-bak").unwrap();
+
+    let err = load_or_bootstrap::<Doc>(&p).unwrap_err();
+    let msg = err.to_string();
+
+    // ① 现场要留下、路径要给出（这条是 D059 第 4 条的口径，不能丢）
+    assert!(msg.contains("原文件已另存为"), "要说清现场留在哪：{msg}");
+    assert!(msg.contains("doc.corrupt"), "要带 .corrupt 路径：{msg}");
+    assert!(d.join("doc.corrupt").is_file(), ".corrupt 要真的存在");
+
+    // ② 前缀只许出现一次
+    assert_eq!(
+        msg.matches("数据解析失败").count(),
+        1,
+        "前缀重复了（用户看到的是「数据解析失败：数据解析失败：…」）：{msg}"
+    );
+
+    // ③ 错误码不变：这条是 Decode，对外必须还是 104
+    assert_eq!(err.code(), 104, "损坏恢复失败仍是 Decode(104)：{msg}");
+}
