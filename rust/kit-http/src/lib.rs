@@ -21,7 +21,9 @@
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::thread::JoinHandle;
 use std::time::Duration;
 
 /// 请求体上限。超过直接 413，不读进内存。
@@ -312,6 +314,92 @@ where
         }
     });
     Ok(actual)
+}
+
+/// 一个正在跑的监听，可被**显式停掉**。
+///
+/// # 为什么 `serve` 不够
+///
+/// `serve` 把线程丢出去就再也不管：端口一直占着，直到进程退出。对「一个进程
+/// 就是一个应用」的用法没问题；对**插件**不行 —— 插件被宿主卸载后进程还活着，
+/// 端口没释放，重装时 `bind` 失败。而失败信息（地址占用）和「插件装坏了」长得
+/// 很像，排查会从插件代码开始，方向就错了。
+pub struct Serving {
+    port: u16,
+    stop: Arc<AtomicBool>,
+    join: Option<JoinHandle<()>>,
+}
+
+impl Serving {
+    /// 实际监听的端口（`port=0` 时是系统分配的那个）。
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+
+    /// 停止监听并等线程退出。**会阻塞到 accept 循环真的结束**（最多一个轮询间隔），
+    /// 所以返回之后端口已经释放，可以立刻重新 bind。
+    pub fn stop(mut self) {
+        self.halt();
+    }
+
+    fn halt(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(j) = self.join.take() {
+            let _ = j.join();
+        }
+    }
+}
+
+impl Drop for Serving {
+    fn drop(&mut self) {
+        self.halt();
+    }
+}
+
+/// 可停止的监听循环。与 [`serve`] 的差别只有两点：
+///
+/// 1. `accept` 用非阻塞 + 轮询，于是能看见 `stop` 标志；
+/// 2. 返回 [`Serving`]，由调用方决定何时停 —— 不靠「进程退出」这一个时机。
+///
+/// 仍然只绑回环。轮询间隔 20ms：对「本机 MCP 客户端」这种量级的请求没有可感延迟，
+/// 而空转的 CPU 开销接近零。
+pub fn serve_controlled<F>(port: u16, handler: F) -> std::io::Result<Serving>
+where
+    F: Fn(&Request) -> Response + Send + Sync + 'static,
+{
+    let listener = TcpListener::bind(("127.0.0.1", port))?;
+    let actual = listener.local_addr()?.port();
+    listener.set_nonblocking(true)?;
+    let handler = Arc::new(handler);
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_for_thread = Arc::clone(&stop);
+
+    let join = std::thread::spawn(move || {
+        while !stop_for_thread.load(Ordering::Relaxed) {
+            match listener.accept() {
+                Ok((s, _)) => {
+                    // 连接线程用阻塞读：`set_nonblocking` 是监听套接字的属性，
+                    // 但 accept 出来的流会继承它（不同平台行为不一），显式关掉。
+                    let _ = s.set_nonblocking(false);
+                    let h = Arc::clone(&handler);
+                    std::thread::spawn(move || {
+                        let _ = handle(&*h, s);
+                    });
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                // 其它错误（含 listener 被关）→ 退出循环，别空转刷日志
+                Err(_) => break,
+            }
+        }
+    });
+
+    Ok(Serving {
+        port: actual,
+        stop,
+        join: Some(join),
+    })
 }
 
 fn handle<F>(handler: &F, mut s: TcpStream) -> std::io::Result<()>

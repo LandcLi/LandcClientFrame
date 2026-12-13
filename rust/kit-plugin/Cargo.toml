@@ -1,0 +1,10 @@
+[package]
+name = "kit-plugin"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "插件契约：C ABI 函数签名 / 缓冲区协议 / 信封 / 错误码 / manifest 结构 —— 插件作者唯一需要依赖的那一层（零平台依赖）"
+
+[dependencies]
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }

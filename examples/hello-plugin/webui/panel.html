@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<!--
+  Hello Plugin 的面板。
+
+  它只做一件事：经宿主桥调 `hello.greet`，把返回的问候语显示出来。
+  这里刻意**不做任何逻辑**（不拼问候语、不判断名字是否为空）——那些在插件的
+  Rust 里已经有了。面板里再写一遍，就是「同一类规则有了第二个实现」。
+
+  桥由宿主注入；它不存在时必须显式报错，而不是显示一个空白框 ——
+  「桥没接上」和「插件返回空」在界面上长得一模一样。
+-->
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <style>
+    :root { color-scheme: light dark; }
+    body {
+      margin: 0; padding: 12px 14px;
+      font: 13px/1.6 system-ui, "Segoe UI", sans-serif;
+      color: #1a1a1a; background: transparent;
+    }
+    @media (prefers-color-scheme: dark) { body { color: #e6e6e6; } }
+    h2 { font-size: 13px; font-weight: 600; margin: 0 0 8px; }
+    .out { font-size: 15px; }
+    .err {
+      color: #b3261e; background: rgba(179,38,30,.08);
+      border: 1px solid rgba(179,38,30,.3); border-radius: 6px; padding: 8px 10px;
+      white-space: pre-wrap;
+    }
+  </style>
+</head>
+<body>
+  <h2>Hello Plugin</h2>
+  <div class="out" id="out">…</div>
+  <div id="err" class="err" hidden></div>
+
+  <script>
+    (function () {
+      var out = document.getElementById('out');
+      var errBox = document.getElementById('err');
+
+      function fail(msg) {
+        errBox.hidden = false;
+        errBox.textContent = msg;
+      }
+
+      var bridge = window.host;
+      if (!bridge || !bridge.plugin || typeof bridge.plugin.invoke !== 'function') {
+        fail('宿主桥未注入：window.host.plugin.invoke 不可用。\n' +
+             '这通常意味着面板不是经宿主注入打开的。');
+        return;
+      }
+
+      bridge.plugin.invoke('hello.greet', { name: '宿主' }).then(function (resp) {
+        if (!resp || resp.ok !== true) {
+          fail('hello.greet 失败：' + JSON.stringify(resp && resp.error));
+          return;
+        }
+        out.textContent = resp.data.greeting;
+      }).catch(function (e) {
+        fail('调用抛异常：' + (e && e.message ? e.message : String(e)));
+      });
+    })();
+  </script>
+</body>
+</html>

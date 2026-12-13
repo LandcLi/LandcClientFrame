@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["kit-err", "kit-store", "kit-ticket", "kit-http"]
+members = ["kit-err", "kit-store", "kit-ticket", "kit-http", "kit-mcp", "kit-plugin"]
 
 [workspace.package]
 version = "0.1.0"

@@ -173,6 +173,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "kit-mcp"
+version = "0.1.0"
+dependencies = [
+ "kit-http",
+ "serde_json",
+]
+
+[[package]]
+name = "kit-plugin"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "kit-store"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,10 @@
+[package]
+name = "kit-mcp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "MCP 协议层：JSON-RPC 2.0 编解码 + Streamable HTTP 的无状态 JSON 形态（不含注册表、不含转发）"
+
+[dependencies]
+kit-http = { path = "../kit-http" }
+serde_json = { workspace = true }

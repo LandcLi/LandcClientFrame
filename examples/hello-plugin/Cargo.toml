@@ -1,0 +1,22 @@
+[package]
+name = "hello-plugin"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "最小第三方插件样本：只依赖 kit-plugin，零宿主内部知识 —— 用来证明「用户只写插件代码」成立"
+
+[lib]
+# cdylib 是宿主 dlopen 的东西；rlib 让本 crate 能被 Rust 程序 use（第三种产物的模块导出）。
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# **本插件唯一的依赖**。契约（C ABI 签名 / 缓冲区协议 / 信封）都在这里。
+# 注意：它没有依赖 host-core / tauri / rusqlite / reqwest —— 一个真实插件作者
+# 拿到的就是这份契约，不知道也不该知道宿主内部长什么样（D068）。
+kit-plugin = { path = "../../rust/kit-plugin" }
+# 解析/拼装参数用。真实插件几乎都会用到 JSON（参数就是 JSON）。
+serde_json = "1"
+
+[workspace]
+# 独立 workspace：这一颗 crate 就是「一个用户的插件工程」，不并入 Frame 的 workspace，
+# 才符合「用户拿着 Frame 单独建一个插件工程」的真实形态。

@@ -1,6 +1,20 @@
 # Rust 产物
 rust/target/
 tooling/abi-probe/target/
+# 生成器写在这两处：gen-standalone.sh 的驱动器、以及独立插件（examples/*/ 是
+# 独立 workspace，有它自己的 target）。
+target/
+examples/*/target/
+
+# Dart / Flutter 产物（dart/ 是库包，lock 不进仓）
+dart/.dart_tool/
+dart/build/
+dart/pubspec.lock
+dart/.flutter-plugins
+dart/.flutter-plugins-dependencies
+
+# Web 产物（web/ 零依赖，理论上不会出现 node_modules）
+web/node_modules/
 
 # 交付包（由脚本生成，不进仓库）
 dist/

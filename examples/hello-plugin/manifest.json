@@ -1,0 +1,43 @@
+{
+  "id": "example.hello",
+  "name": "Hello Plugin",
+  "version": "0.1.0",
+  "description": "最小第三方插件样本：只依赖 kit-plugin",
+  "author": "Landc",
+  "license": "MIT",
+  "platforms": ["win32", "darwin", "linux"],
+  "entry": "hello_plugin.dll",
+  "binary": {
+    "win32": "hello_plugin.dll",
+    "darwin": "libhello_plugin.dylib",
+    "linux": "libhello_plugin.so"
+  },
+  "abi": 3,
+  "autoLoad": true,
+  "permissions": {
+    "ui": ["panel"]
+  },
+  "panels": [
+    {
+      "id": "hello",
+      "title": "Hello",
+      "entry": "webui/panel.html",
+      "defaultHeight": 200,
+      "defaultVisible": true
+    }
+  ],
+  "exports": [
+    {
+      "name": "hello.echo",
+      "description": "回显参数",
+      "params": "任意 JSON",
+      "returns": "{ echo }"
+    },
+    {
+      "name": "hello.greet",
+      "description": "按名字打招呼",
+      "params": "{ name }",
+      "returns": "{ greeting }"
+    }
+  ]
+}
