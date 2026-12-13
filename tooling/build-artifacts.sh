@@ -123,15 +123,22 @@ if "init" not in by or not by["init"][0]["ok"]:
 abi = by.get("invoke.abi", [])
 if not abi:
     sys.exit("  一条 invoke.abi 都没有（exports 是空的？）")
-bad = [a for a in abi if not a["ok"]]
+# `routed` 才是「这个方法在不在」的判据。`ok` 不是：驱动器一律喂 null 参数，
+# 真实插件里多数方法需要具体参数（`note.add` 要 title），会回业务错误 ——
+# 那是「调到了、参数不对」，不是「调不通」。把这种情况判红，等于逼着生成器
+# 去猜每个方法的参数形状（manifest 里那是给人看的描述，不是 schema）。
+bad = [a["method"] for a in abi if not a.get("routed", a["ok"])]
 if bad:
-    sys.exit(f"  {len(bad)} 条导出调不通：{[b['method'] for b in bad]}")
+    sys.exit(f"  {len(bad)} 条导出没路由到（插件回了 NO_METHOD）：{bad}")
+if not by.get("form.executed", [{}])[0].get("ok"):
+    sys.exit("  一条导出都没有真的执行成功 —— 下面那句 same_as_abi 会失去意义")
 mod = by.get("invoke.module", [])
 if not mod:
     sys.exit("  没有 invoke.module —— 模块出口没跑")
 if not mod[0].get("same_as_abi"):
     sys.exit("  模块出口与 ABI 出口结果不一致（说明两处不是同一份实现）")
-print(f"  ✅ 自检：{len(abi)} 条导出全通，模块出口与 ABI 结果一致")
+ran = sum(1 for a in abi if a["ok"])
+print(f"  ✅ 自检：{len(abi)} 条导出全路由到（其中 {ran} 条直接成功执行，其余是参数不符的业务错），模块出口与 ABI 结果一致")
 PY
 rm -rf "$SA_DATA" 2>/dev/null || true
 echo "  → $SA_OUT  ($(wc -c < "$SA_OUT" | tr -d ' ') B)"

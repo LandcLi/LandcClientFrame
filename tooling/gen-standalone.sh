@@ -286,14 +286,32 @@ fn main() {{
 
     // 出口 1：C ABI。宿主 dlopen 之后拿到的就是这个形状 ——
     // 造缓冲区、按「含 NUL 的字节数」读回长度、自己解析信封。
+    //
+    // 注意这里报的 `ok` 与 `routed` 是**两件事**：驱动器给每条导出都喂 `null`
+    // 参数，而真实插件里多数方法需要具体参数（`note.add` 要 title），
+    // 它们会回业务错误 —— 那不是「调不通」，是「调到了、但参数不对」。
+    // `routed` 才是「这个方法存在吗」的判据（插件自己回 `NO_METHOD` 才是没路由到）。
     let mut abi_results: Vec<Value> = Vec::new();
+    let mut any_ok = false;
     for method in landc_standalone::EXPORTS {{
-        // 参数一律给 null：驱动器不知道每个方法的参数形状（manifest 里是给人看的描述）。
-        // 这一轮问的是「方法在不在、能不能调到」，不是「业务结果对不对」。
         let v = runner.invoke_value(method, "null");
-        println!("{{}}", json!({{"step":"invoke.abi","method":method,"ok":v["ok"] == true,"result":v}}));
+        let ok = v["ok"] == true;
+        let code = v["error"]["code"].as_str().unwrap_or("");
+        let routed = code != "NO_METHOD";
+        any_ok |= ok;
+        println!(
+            "{{}}",
+            json!({{"step":"invoke.abi","method":method,"ok":ok,"routed":routed,"result":v}})
+        );
         abi_results.push(v);
     }}
+    // 「都路由到了」不等于「插件真的跑起来了」：一条都没成功执行时（比如宿主加载失败、
+    // 或所有方法都需要参数），要显式说出来，否则下面那句 same_as_abi 可能在两个
+    // 都没跑起来的结果之间比较出「一致」。
+    println!(
+        "{{}}",
+        json!({{"step":"form.executed","ok":any_ok,"data":{{"anyExportRan":any_ok,"declared":landc_standalone::EXPORTS.len()}}}})
+    );
 
     // 出口 2：模块导出（不经 C ABI）。同一个 exe、同一个方法名，但调用方是 Rust ——
     // 没有 CString、没有 64 KiB 缓冲区，拿到的是 `serde_json::Value`。

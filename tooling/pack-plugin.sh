@@ -89,16 +89,24 @@ META_ARGS=(--no-deps --format-version 1 --manifest-path "$PLUGIN/Cargo.toml")
 META="$(cargo metadata "${META_ARGS[@]}" 2>/dev/null)" || {
   echo "cargo metadata 失败（$PLUGIN）" >&2; exit 2; }
 eval "$(printf '%s' "$META" | python -c '
-import json,sys
-m=json.load(sys.stdin)
-p=m["packages"][0]
+import json,os,sys
+# **不能取 packages[0]**：`cargo metadata --manifest-path` 会返回整个 workspace 的
+# 包列表（LandcNote 的插件就是 workspace 成员），第一条未必是要打的那个 ——
+# 那会让脚本拿别人的名字与版本去核对 manifest，报一句「版本不一致」，
+# 而真正的原因跟版本毫无关系。按 manifest 路径精确挑。
+want = os.path.normcase(os.path.abspath(sys.argv[1]))
+m = json.load(sys.stdin)
+p = next((pk for pk in m["packages"]
+          if os.path.normcase(os.path.abspath(pk["manifest_path"])) == want), None)
+if p is None:
+    sys.exit("cargo metadata 里找不到 %s（--manifest-path 指错了？）" % sys.argv[1])
 # 路径必须转成正斜杠再交给 shell：Windows 下 cargo 给的是 `Z:\\software\\...`，
 # 而这里的输出要过 `eval` —— 反斜杠会被当成转义符吃掉，路径就变成
 # `Z:softwareconding...` 这种既不存在也不报错的东西（排查一轮只会怀疑 crate-type）。
 print("CRATE_NAME=%s" % p["name"])
 print("CRATE_VERSION=%s" % p["version"])
 print("TARGET_DIR=%s" % m["target_directory"].replace(chr(92), "/"))
-')"
+' "$PLUGIN/Cargo.toml")"
 echo "   crate=$CRATE_NAME  version=$CRATE_VERSION"
 
 echo "== 2/3 构建（$PROFILE） =="
