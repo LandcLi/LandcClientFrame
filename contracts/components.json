@@ -1,0 +1,176 @@
+{
+  "$comment": "组件语义契约。语言无关：只声明「有哪些组件、每个组件允许哪些变体、依赖哪些 token」。各语言的实现必须与这张表一一对应，check-isolation.mjs 会对账。新增组件先改这里，再写两种语言。",
+  "version": 1,
+  "components": [
+    {
+      "name": "Surface",
+      "cssClass": "ink-surface",
+      "variants": [
+        "plain",
+        "selected",
+        "flat"
+      ],
+      "requires": [
+        "panel",
+        "line",
+        "accent",
+        "accentSoft",
+        "radiusCard"
+      ],
+      "notes": "卡片/面板容器。selected = 左侧 3px accent 竖条 + accentSoft 底。"
+    },
+    {
+      "name": "ListTile",
+      "cssClass": "ink-tile",
+      "variants": [
+        "plain",
+        "selected",
+        "disabled"
+      ],
+      "requires": [
+        "panel",
+        "line",
+        "text",
+        "muted",
+        "accent",
+        "accentSoft",
+        "selectedBar"
+      ],
+      "notes": "列表项：主标题 + 可选副标题 + 可选尾部。selected 与 Surface.selected 同一形态。"
+    },
+    {
+      "name": "EmptyState",
+      "cssClass": "ink-empty",
+      "variants": [
+        "default",
+        "compact"
+      ],
+      "requires": [
+        "muted",
+        "text",
+        "gapLoose"
+      ],
+      "notes": "空状态：图标 + 主文案 + 一行灰色引导，留白居中，不用色块。"
+    },
+    {
+      "name": "SectionHeader",
+      "cssClass": "ink-section",
+      "variants": [
+        "default",
+        "sticky"
+      ],
+      "requires": [
+        "text",
+        "muted",
+        "gapTight"
+      ],
+      "notes": "分节标题，右侧可挂一个操作区。"
+    },
+    {
+      "name": "FieldRow",
+      "cssClass": "ink-field",
+      "variants": [
+        "default",
+        "stacked"
+      ],
+      "requires": [
+        "text",
+        "muted",
+        "line",
+        "gap"
+      ],
+      "notes": "label / value 一行。stacked = 上下排（窄屏或长值）。"
+    },
+    {
+      "name": "StatusDot",
+      "cssClass": "ink-dot",
+      "variants": [
+        "neutral",
+        "success",
+        "warn",
+        "danger"
+      ],
+      "requires": [
+        "muted",
+        "success",
+        "warn",
+        "danger"
+      ],
+      "notes": "状态圆点 + 文本。颜色一律走语义色，不接任意色值。"
+    },
+    {
+      "name": "Toolbar",
+      "cssClass": "ink-toolbar",
+      "variants": [
+        "default",
+        "bordered"
+      ],
+      "requires": [
+        "panel",
+        "line",
+        "text",
+        "gap"
+      ],
+      "notes": "顶栏：标题 + 操作区。无阴影、无 elevation。"
+    },
+    {
+      "name": "Badge",
+      "cssClass": "ink-badge",
+      "variants": [
+        "neutral",
+        "accent",
+        "danger"
+      ],
+      "requires": [
+        "accentSoft",
+        "accent",
+        "danger",
+        "radiusPill",
+        "captionSize"
+      ],
+      "notes": "胶囊标签：计数、状态、分类。"
+    },
+    {
+      "name": "Button",
+      "cssClass": "ink-button",
+      "variants": [
+        "plain",
+        "primary",
+        "danger",
+        "ghost"
+      ],
+      "requires": [
+        "panel",
+        "line",
+        "text",
+        "muted",
+        "accent",
+        "accentSoft",
+        "danger",
+        "bg",
+        "radiusControl",
+        "captionSize"
+      ],
+      "notes": "按钮。primary 用 accent 反色（浅色深墨底纸白字，深色自动翻面）；danger 只在悬停/边框用朱砂，不做整块。"
+    },
+    {
+      "name": "TextField",
+      "cssClass": "ink-input",
+      "variants": [
+        "plain",
+        "disabled"
+      ],
+      "requires": [
+        "panel",
+        "line",
+        "text",
+        "muted",
+        "accent",
+        "bg",
+        "radiusControl",
+        "captionSize"
+      ],
+      "notes": "单行输入。focus 只改边框为 accent，不加发光/阴影。"
+    }
+  ]
+}

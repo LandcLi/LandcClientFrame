@@ -1,0 +1,20 @@
+name: landc_kit_ui
+description: Landc 生态共享的 Flutter 主题与 UI 组件。与 Rust/Web 两套实现零构建依赖，只共享 contracts 里的数据。
+publish_to: 'none'
+version: 1.0.0
+
+environment:
+  sdk: '>=3.3.0 <4.0.0'
+  flutter: '>=3.16.0'
+
+# 纪律：这里只允许出现 flutter sdk 自身。
+# 不出现 ../rust、不出现 ../web、不出现任何应用包 —— 语言之间靠 contracts 对齐，
+# 不靠互相依赖。tooling/check-isolation.mjs 会断言这一条。
+dependencies:
+  flutter:
+    sdk: flutter
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^3.0.0

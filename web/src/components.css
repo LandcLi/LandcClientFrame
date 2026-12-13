@@ -1,0 +1,406 @@
+/* 水墨丹青共享组件 —— 与 dart/lib/src/widgets 一一对应的 Web 实现。
+ *
+ * 纪律：本文件**不出现任何十六进制色值**。所有颜色只走 --ink-*（由 tokens.css 生成）。
+ * tooling/check-isolation.mjs 会扫这一条，硬编码色值直接变红。
+ */
+
+/* ---------- Surface ---------- */
+.ink-surface {
+  position: relative;
+  background: var(--ink-panel);
+  border: 1px solid var(--ink-line);
+  border-radius: var(--ink-radius-card);
+  padding: var(--ink-gap);
+  color: var(--ink-text);
+  box-sizing: border-box;
+}
+
+.ink-surface.is-flat {
+  background: transparent;
+  border-color: transparent;
+}
+
+.ink-surface.is-selected {
+  background: var(--ink-accent-soft);
+}
+
+.ink-surface.is-selected::before,
+.ink-tile.is-selected::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: 0;
+  top: 0;
+  bottom: 0;
+  width: var(--ink-selected-bar);
+  background: var(--ink-accent);
+  border-start-start-radius: var(--ink-radius-card);
+  border-end-start-radius: var(--ink-radius-card);
+}
+
+/* ---------- ListTile ---------- */
+.ink-tile {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--ink-gap-tight);
+  padding: calc(var(--ink-gap) + 2px) var(--ink-gap);
+  border-radius: var(--ink-radius-control);
+  color: var(--ink-text);
+  cursor: pointer;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.ink-tile.is-dense {
+  padding: var(--ink-gap-tight) var(--ink-gap);
+}
+
+.ink-tile.is-selected {
+  background: var(--ink-accent-soft);
+}
+
+.ink-tile.is-selected .ink-tile-title {
+  color: var(--ink-accent);
+  font-weight: var(--ink-weight-semibold);
+}
+
+.ink-tile.is-disabled {
+  cursor: default;
+  color: var(--ink-muted);
+}
+
+.ink-tile.is-disabled .ink-tile-title {
+  color: var(--ink-muted);
+}
+
+.ink-tile-leading,
+.ink-tile-trailing {
+  display: inline-flex;
+  align-items: center;
+  color: var(--ink-muted);
+  flex: none;
+}
+
+.ink-tile.is-selected .ink-tile-leading {
+  color: var(--ink-accent);
+}
+
+.ink-tile-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.ink-tile-title {
+  font-size: var(--ink-body-size);
+  font-weight: var(--ink-weight-medium);
+  line-height: var(--ink-body-height);
+  color: var(--ink-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ink-tile-sub {
+  margin-top: 2px;
+  font-size: var(--ink-caption-size);
+  line-height: var(--ink-caption-height);
+  color: var(--ink-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------- EmptyState ---------- */
+.ink-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ink-gap-tight);
+  padding: calc(var(--ink-gap-loose) * 2) var(--ink-gap-loose);
+  text-align: center;
+}
+
+.ink-empty.is-compact {
+  padding: var(--ink-gap-loose);
+  gap: 4px;
+}
+
+.ink-empty-icon {
+  font-size: 32px;
+  line-height: 1;
+  color: var(--ink-muted);
+}
+
+.ink-empty-title {
+  font-size: var(--ink-body-size);
+  font-weight: var(--ink-weight-medium);
+  line-height: 1.4;
+  color: var(--ink-text);
+}
+
+.ink-empty-hint {
+  font-size: var(--ink-caption-size);
+  line-height: var(--ink-caption-height);
+  color: var(--ink-muted);
+}
+
+/* ---------- SectionHeader ---------- */
+.ink-section {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ink-gap-tight);
+  padding: calc(var(--ink-gap-loose) * 0.5) var(--ink-gap) var(--ink-gap-tight);
+}
+
+.ink-section.is-sticky {
+  background: var(--ink-bg);
+}
+
+.ink-section-title {
+  font-size: var(--ink-caption-size);
+  font-weight: var(--ink-weight-semibold);
+  letter-spacing: 0.4px;
+  color: var(--ink-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------- FieldRow ---------- */
+.ink-field {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--ink-gap-tight);
+  padding: var(--ink-gap-tight) var(--ink-gap);
+}
+
+.ink-field-label {
+  flex: none;
+  width: 96px;
+  font-size: var(--ink-caption-size);
+  line-height: var(--ink-caption-height);
+  color: var(--ink-muted);
+}
+
+.ink-field-value {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: var(--ink-body-size);
+  line-height: var(--ink-body-height);
+  color: var(--ink-text);
+  overflow-wrap: anywhere;
+}
+
+.ink-field.is-stacked {
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ink-field.is-stacked .ink-field-label {
+  width: auto;
+}
+
+/* ---------- StatusDot ---------- */
+.ink-dot {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ink-dot-mark {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ink-muted);
+  flex: none;
+}
+
+.ink-dot.is-success .ink-dot-mark {
+  background: var(--ink-success);
+}
+
+.ink-dot.is-warn .ink-dot-mark {
+  background: var(--ink-warn);
+}
+
+.ink-dot.is-danger .ink-dot-mark {
+  background: var(--ink-danger);
+}
+
+.ink-dot-label {
+  font-size: var(--ink-caption-size);
+  line-height: var(--ink-caption-height);
+  color: var(--ink-muted);
+}
+
+/* ---------- Toolbar ---------- */
+.ink-toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--ink-gap-tight);
+  height: 52px;
+  padding: 0 calc(var(--ink-gap) + 4px);
+  background: var(--ink-panel);
+  box-sizing: border-box;
+}
+
+.ink-toolbar.is-bordered {
+  border-bottom: 1px solid var(--ink-line);
+}
+
+.ink-toolbar-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: var(--ink-title-sm);
+  font-weight: var(--ink-weight-semibold);
+  line-height: 1.4;
+  color: var(--ink-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ink-toolbar-spacer {
+  flex: 1 1 auto;
+}
+
+.ink-toolbar-leading,
+.ink-toolbar-action {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+
+/* ---------- Badge ---------- */
+.ink-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: var(--ink-radius-pill);
+  font-size: var(--ink-caption-size);
+  line-height: var(--ink-caption-height);
+  background: var(--ink-accent-soft);
+  color: var(--ink-muted);
+}
+
+.ink-badge.is-accent {
+  color: var(--ink-accent);
+}
+
+.ink-badge.is-danger {
+  background: transparent;
+  border: 1px solid var(--ink-danger);
+  color: var(--ink-danger);
+}
+
+/* ---------- Button ---------- */
+/* 字号用 caption+1（13px）：token 的正文 14 在按钮里偏大、辅助 12 偏小，
+   这里是从 token 推出来的中间值，不是另起一套尺度。 */
+.ink-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 calc(var(--ink-gap) + 4px);
+  border: 1px solid var(--ink-line);
+  border-radius: var(--ink-radius-control);
+  background: var(--ink-panel);
+  color: var(--ink-text);
+  font-family: inherit;
+  font-size: calc(var(--ink-caption-size) + 1px);
+  font-weight: var(--ink-weight-medium);
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  box-sizing: border-box;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
+}
+
+.ink-button:hover {
+  background: var(--ink-accent-soft);
+}
+
+.ink-button:active {
+  transform: translateY(1px);
+}
+
+.ink-button:disabled,
+.ink-button.is-disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  transform: none;
+}
+
+.ink-button.is-primary {
+  background: var(--ink-accent);
+  border-color: var(--ink-accent);
+  color: var(--ink-bg);
+  font-weight: var(--ink-weight-semibold);
+}
+
+.ink-button.is-primary:hover {
+  background: color-mix(in srgb, var(--ink-accent) 88%, var(--ink-text));
+  border-color: color-mix(in srgb, var(--ink-accent) 88%, var(--ink-text));
+}
+
+.ink-button.is-danger {
+  color: var(--ink-danger);
+  border-color: color-mix(in srgb, var(--ink-danger) 38%, var(--ink-line));
+}
+
+.ink-button.is-danger:hover {
+  background: color-mix(in srgb, var(--ink-danger) 10%, var(--ink-panel));
+  border-color: var(--ink-danger);
+}
+
+.ink-button.is-ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--ink-muted);
+}
+
+.ink-button.is-ghost:hover {
+  background: var(--ink-accent-soft);
+  color: var(--ink-text);
+}
+
+.ink-button.is-small {
+  height: 26px;
+  padding: 0 var(--ink-gap-tight);
+}
+
+/* ---------- TextField ---------- */
+.ink-input {
+  height: 32px;
+  padding: 0 var(--ink-gap);
+  width: 100%;
+  border: 1px solid var(--ink-line);
+  border-radius: var(--ink-radius-control);
+  background: var(--ink-panel);
+  color: var(--ink-text);
+  font-family: inherit;
+  font-size: calc(var(--ink-caption-size) + 1px);
+  line-height: 1;
+  box-sizing: border-box;
+  transition: border-color 0.12s;
+}
+
+.ink-input::placeholder {
+  color: var(--ink-muted);
+}
+
+/* focus 只把边框换成 accent —— 不加发光、不加阴影 */
+.ink-input:focus {
+  outline: none;
+  border-color: var(--ink-accent);
+}
+
+.ink-input:disabled,
+.ink-input.is-disabled {
+  color: var(--ink-muted);
+  background: var(--ink-bg);
+  cursor: not-allowed;
+}

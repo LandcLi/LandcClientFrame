@@ -1,0 +1,18 @@
+{
+  "name": "@landc/kit-ui",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Landc 共享 UI 组件的 Web 实现。框架无关：产出可序列化的节点描述，渲染交给调用方。",
+  "exports": {
+    ".": "./src/index.ts",
+    "./css": "./src/components.css",
+    "./tokens.css": "./src/tokens.css"
+  },
+  "scripts": {
+    "test": "node --test test/components.test.ts test/controls.test.ts"
+  },
+  "//": "零 dependencies。不引 React/Vue/任何构建器 —— 三端各有各的栈，共享的是语义不是运行时。",
+  "dependencies": {},
+  "devDependencies": {}
+}

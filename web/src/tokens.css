@@ -1,0 +1,54 @@
+/* GENERATED — 不要手改。
+ * 源: contracts/tokens.json  ·  生成: tooling/gen-tokens.mjs
+ * 与 dart/lib/src/tokens.g.dart 同源同名同值。
+ */
+
+:root {
+  --ink-bg: #FAFAF7;
+  --ink-panel: #FFFFFF;
+  --ink-line: #E4E4DE;
+  --ink-text: #24262A;
+  --ink-muted: #73756F;
+  --ink-accent: #3F4548;
+  --ink-accent-soft: #E8E8E3;
+  --ink-danger: #B04A4A;
+  --ink-favorite: #B8933A;
+  --ink-success: #4A7C66;
+  --ink-warn: #B07D3A;
+
+  --ink-radius-control: 8px;
+  --ink-radius-card: 12px;
+  --ink-radius-pill: 999px;
+  --ink-gap: 12px;
+  --ink-gap-tight: 8px;
+  --ink-gap-loose: 24px;
+  --ink-indent-step: 16px;
+  --ink-selected-bar: 3px;
+
+  --ink-body-size: 14px;
+  --ink-body-height: 1.65;
+  --ink-caption-size: 12px;
+  --ink-caption-height: 1.4;
+  --ink-title-sm: 16px;
+  --ink-title-md: 18px;
+  --ink-title-lg: 22px;
+  --ink-weight-regular: 400;
+  --ink-weight-medium: 500;
+  --ink-weight-semibold: 600;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ink-bg: #17191B;
+    --ink-panel: #202326;
+    --ink-line: #34383C;
+    --ink-text: #E8E8E3;
+    --ink-muted: #94968F;
+    --ink-accent: #AEB6B8;
+    --ink-accent-soft: #2A2F31;
+    --ink-danger: #D97A7A;
+    --ink-favorite: #D4B25A;
+    --ink-success: #7FB39A;
+    --ink-warn: #D4A25A;
+  }
+}
