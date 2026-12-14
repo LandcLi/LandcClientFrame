@@ -308,6 +308,9 @@ pub struct PluginManifest {
     /// 所以把它装进别人的宿主（① 形态）时行为不变。
     #[serde(default)]
     pub presentation: Presentation,
+    /// 独立窗口的默认尺寸（可选）。不声明 = 1024×720（历史默认）。
+    #[serde(default)]
+    pub window: Option<ManifestWindow>,
     /// 插件声明的设置项（D125）：**宿主渲染、宿主存储，插件只声明**。
     /// 放在 manifest 而不是运行时注册 —— 未加载的插件也应该能看到自己的设置项。
     #[serde(default)]
@@ -327,6 +330,17 @@ pub struct PluginManifest {
     /// 用户可在详情页覆盖此值（写入 plugin-prefs.json，优先级高于本字段）
     #[serde(default)]
     pub auto_load: bool,
+}
+
+/// 独立窗口的默认尺寸（D127 体检产出）。
+///
+/// 原来窗口写死 1024×720。对只有列表的插件够，对「列表 + 编辑」的三栏界面偏窄
+/// （三栏分下来编辑区只剩 574px）。尺寸属于**插件的界面意图**，该由插件声明。
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ManifestWindow {
+    pub width: f64,
+    pub height: f64,
 }
 
 /// 设置项的**类型**。只认这四种。
@@ -806,6 +820,23 @@ pub fn validate_manifest(raw: &serde_json::Value, host_version: &str) -> Result<
         },
     };
 
+    // 窗口尺寸（D127）：只做范围校验。太小会画出不可用的窗口，太大在 1366×768 的
+    // 笔记本上直接超出屏幕 —— 这两种都算插件的错，要在装的时候就报出来。
+    let window: Option<ManifestWindow> = match obj.get("window") {
+        None => None,
+        Some(v) => {
+            let w: ManifestWindow = serde_json::from_value(v.clone())
+                .map_err(|e| ManifestError::new(format!("window 格式不对：{e}")))?;
+            if !(320.0..=4096.0).contains(&w.width) {
+                return Err(ManifestError::new("window.width 必须在 320..4096"));
+            }
+            if !(200.0..=4096.0).contains(&w.height) {
+                return Err(ManifestError::new("window.height 必须在 200..4096"));
+            }
+            Some(w)
+        }
+    };
+
     // 设置项（D125）：声明式契约，宿主渲染。校验在这里做一次，
     // 之后宿主渲染时不必再猜"这个 select 有没有选项"。
     let settings: Vec<SettingItem> = match obj.get("settings") {
@@ -840,6 +871,7 @@ pub fn validate_manifest(raw: &serde_json::Value, host_version: &str) -> Result<
         keywords,
         categories,
         readme,
+        window,
         settings,
         panels,
         sidebar_views,

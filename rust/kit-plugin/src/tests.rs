@@ -181,3 +181,32 @@ fn presentation_typo_is_rejected_not_silently_hosted() {
         "报错要点名是哪个字段：{e}"
     );
 }
+
+// ---------------- 窗口尺寸（D127 体检） ----------------
+// 只在「装的时候就报错」有意义：太小画不出可用窗口，太大在 1366×768 的笔记本上
+// 直接超出屏幕 —— 这两种都要在安装阶段挡住，而不是开窗时才发现。
+
+#[test]
+fn window_size_is_optional_and_validated() {
+    // 不声明 → None（宿主退回历史默认 1024×720）
+    let m = validate_manifest(&manifest_with(None), "0.1.0").expect("应当通过校验");
+    assert!(m.window.is_none());
+
+    // 声明合法尺寸 → 原样保留
+    let mut v = manifest_with(None);
+    v["window"] = serde_json::json!({ "width": 1280, "height": 820 });
+    let m = validate_manifest(&v, "0.1.0").expect("1280×820 应当通过");
+    let w = m.window.expect("应当解析出 window");
+    assert_eq!((w.width, w.height), (1280.0, 820.0));
+
+    // 太窄 → 拒
+    let mut bad = manifest_with(None);
+    bad["window"] = serde_json::json!({ "width": 200, "height": 600 });
+    let e = validate_manifest(&bad, "0.1.0").expect_err("200 宽必须被拒");
+    assert!(e.to_string().contains("width"), "要点名是哪个字段：{e}");
+
+    // 太高 → 拒
+    let mut tall = manifest_with(None);
+    tall["window"] = serde_json::json!({ "width": 800, "height": 9000 });
+    assert!(validate_manifest(&tall, "0.1.0").is_err());
+}
