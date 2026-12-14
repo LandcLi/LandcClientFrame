@@ -308,6 +308,10 @@ pub struct PluginManifest {
     /// 所以把它装进别人的宿主（① 形态）时行为不变。
     #[serde(default)]
     pub presentation: Presentation,
+    /// 插件声明的设置项（D125）：**宿主渲染、宿主存储，插件只声明**。
+    /// 放在 manifest 而不是运行时注册 —— 未加载的插件也应该能看到自己的设置项。
+    #[serde(default)]
+    pub settings: Vec<SettingItem>,
     /// 静态声明的面板（VSCode 终端 / 输出 风格，底部 dock 区域）
     /// 插件加载时宿主自动注册到 UiRegistry；运行时也可用 host_call("ui.panel.*") 动态增删
     #[serde(default)]
@@ -323,6 +327,57 @@ pub struct PluginManifest {
     /// 用户可在详情页覆盖此值（写入 plugin-prefs.json，优先级高于本字段）
     #[serde(default)]
     pub auto_load: bool,
+}
+
+/// 设置项的**类型**。只认这四种。
+///
+/// 为什么不给自由 JSON：宿主只渲染这四种控件，多一种就要多一套控件与校验；
+/// 而"插件自己画设置界面"那条路在 D125 被否了 —— 它会在独立应用里造出两个设置入口。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SettingKind {
+    String,
+    Number,
+    Boolean,
+    Select,
+}
+
+/// `select` 的一个选项。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingOption {
+    pub value: String,
+    pub label: String,
+}
+
+/// 插件声明的一个设置项。**只声明，不渲染** —— 渲染与存储都在宿主（D125）。
+///
+/// 为什么声明放在 manifest 而不是运行时注册：设置项是**静态契约**，它决定
+/// 「这个插件有哪些可配置的东西」，宿主在插件还没加载时就要能画出来（未加载的插件
+/// 也应该能看到设置）。运行时注册做不到这一点。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingItem {
+    /// 存进 config.json 的键名（同插件内唯一）
+    pub key: String,
+    /// 显示名
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+    /// 类型：决定宿主用哪个控件
+    #[serde(rename = "type")]
+    pub kind: SettingKind,
+    /// 默认值；缺省由类型决定（"" / 0 / false / 第一个选项）
+    #[serde(default)]
+    pub default: serde_json::Value,
+    /// `number` 的取值范围（含端点）
+    #[serde(default)]
+    pub min: Option<f64>,
+    #[serde(default)]
+    pub max: Option<f64>,
+    /// `select` 的候选项（`select` 必须非空）
+    #[serde(default)]
+    pub options: Vec<SettingOption>,
 }
 
 /// manifest 中静态声明的面板（VSCode 终端 / 输出 风格）
@@ -445,6 +500,64 @@ pub fn current_platform() -> &'static str {
 }
 
 /// 校验 manifest。通过返回规范化 manifest，失败返回 ManifestError
+/// 设置项的静态校验（D125）。**只在这里校一次** —— 宿主渲染时不再判断
+/// 「这个 select 有没有选项」「default 类型对不对」，否则同一份契约要校两遍，
+/// 而且两遍不一致时没人知道该信谁。
+fn validate_settings(items: &[SettingItem]) -> Result<(), ManifestError> {
+    let mut seen = std::collections::BTreeSet::new();
+    for it in items {
+        if it.key.trim().is_empty() {
+            return Err(ManifestError::new("settings[].key 不能为空"));
+        }
+        if !seen.insert(it.key.clone()) {
+            return Err(ManifestError::new(format!("设置项 key 重复：{}", it.key)));
+        }
+        if !it.default.is_null() {
+            let type_ok = match it.kind {
+                SettingKind::String | SettingKind::Select => it.default.is_string(),
+                SettingKind::Number => it.default.is_number(),
+                SettingKind::Boolean => it.default.is_boolean(),
+            };
+            if !type_ok {
+                return Err(ManifestError::new(format!(
+                    "设置项 {} 的 default 与 type 不符",
+                    it.key
+                )));
+            }
+        }
+        match it.kind {
+            SettingKind::Select => {
+                if it.options.is_empty() {
+                    return Err(ManifestError::new(format!(
+                        "设置项 {} 是 select，必须有 options",
+                        it.key
+                    )));
+                }
+                if let Some(d) = it.default.as_str() {
+                    if !it.options.iter().any(|o| o.value == d) {
+                        return Err(ManifestError::new(format!(
+                            "设置项 {} 的 default 不在 options 里",
+                            it.key
+                        )));
+                    }
+                }
+            }
+            SettingKind::Number => {
+                if let (Some(lo), Some(hi)) = (it.min, it.max) {
+                    if lo > hi {
+                        return Err(ManifestError::new(format!(
+                            "设置项 {} 的 min 大于 max",
+                            it.key
+                        )));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 pub fn validate_manifest(raw: &serde_json::Value, host_version: &str) -> Result<PluginManifest, ManifestError> {
     let obj = raw.as_object().ok_or_else(|| ManifestError::new("manifest 必须是 JSON 对象"))?;
 
@@ -693,6 +806,15 @@ pub fn validate_manifest(raw: &serde_json::Value, host_version: &str) -> Result<
         },
     };
 
+    // 设置项（D125）：声明式契约，宿主渲染。校验在这里做一次，
+    // 之后宿主渲染时不必再猜"这个 select 有没有选项"。
+    let settings: Vec<SettingItem> = match obj.get("settings") {
+        None => Vec::new(),
+        Some(v) => serde_json::from_value(v.clone())
+            .map_err(|e| ManifestError::new(format!("settings 格式不对：{e}")))?,
+    };
+    validate_settings(&settings)?;
+
     Ok(PluginManifest {
         id: id.to_string(),
         name: name.to_string(),
@@ -718,6 +840,7 @@ pub fn validate_manifest(raw: &serde_json::Value, host_version: &str) -> Result<
         keywords,
         categories,
         readme,
+        settings,
         panels,
         sidebar_views,
         auto_load,
