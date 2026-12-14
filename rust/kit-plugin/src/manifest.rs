@@ -219,6 +219,22 @@ pub fn http_allowed(patterns: &[String], url: &str) -> bool {
     })
 }
 
+/// 这个插件被**编成独立应用**时，宿主那层壳怎么呈现（D125）。
+///
+/// 为什么由插件声明、由宿主判断，而不是打包器传参：
+/// 同一个插件，装进宿主（① 形态）时不该白标 —— 那时它是宿主里的一个插件，用户还要
+/// 看到别的插件；只有当它被**内嵌**进 exe（② 形态）时，它才是"这个应用"。
+/// 所以判据是「本插件声明了 app」+「本插件是内嵌进来的」，两件事分别由插件与宿主掌握。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Presentation {
+    /// 完整宿主：侧边栏、插件管理、从 zip 安装、宿主标识都在（① 形态的默认）
+    #[default]
+    Hosted,
+    /// 白标：隐藏插件管理 / 安装入口 / 宿主标识，只留插件界面与设置（② 形态）
+    App,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginManifest {
@@ -287,6 +303,11 @@ pub struct PluginManifest {
     /// 详细功能说明（多段文本，详情页展示）
     #[serde(default)]
     pub readme: Option<String>,
+    /// 这把插件编成独立应用（② 形态）时，宿主外壳怎么呈现（D125）。
+    /// 缺省 `hosted` = 不白标；只有「声明 app + 本插件是内嵌进来的」两条同时成立才白标，
+    /// 所以把它装进别人的宿主（① 形态）时行为不变。
+    #[serde(default)]
+    pub presentation: Presentation,
     /// 静态声明的面板（VSCode 终端 / 输出 风格，底部 dock 区域）
     /// 插件加载时宿主自动注册到 UiRegistry；运行时也可用 host_call("ui.panel.*") 动态增删
     #[serde(default)]
@@ -657,6 +678,21 @@ pub fn validate_manifest(raw: &serde_json::Value, host_version: &str) -> Result<
     // 不声明 → false（保守策略，避免 VSCode 那种"装越多越卡"）
     let auto_load = obj.get("autoLoad").and_then(|v| v.as_bool()).unwrap_or(false);
 
+    // 呈现形态（D125）：只认两个值，**拼错就报错**。
+    // 静默退回 hosted 会让「我明明写了 app」变成「产物还是完整宿主」，且没有任何提示。
+    let presentation = match obj.get("presentation") {
+        None => Presentation::Hosted,
+        Some(v) => match v.as_str() {
+            Some("hosted") => Presentation::Hosted,
+            Some("app") => Presentation::App,
+            _ => {
+                return Err(ManifestError::new(
+                    "presentation 只能是 \"hosted\"（默认）或 \"app\"",
+                ))
+            }
+        },
+    };
+
     Ok(PluginManifest {
         id: id.to_string(),
         name: name.to_string(),
@@ -675,6 +711,7 @@ pub fn validate_manifest(raw: &serde_json::Value, host_version: &str) -> Result<
         capabilities,
         requires,
         exports,
+        presentation,
         homepage,
         repository,
         license,

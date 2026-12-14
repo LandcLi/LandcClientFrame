@@ -135,3 +135,49 @@ fn permissions_groups_only_non_empty_in_fixed_order() {
     let g: Vec<&str> = p.groups().into_iter().map(|(ns, _)| ns).collect();
     assert_eq!(g, vec!["fs", "ui"], "只含非空组且顺序固定");
 }
+
+// ---------------- 呈现形态（D125） ----------------
+// 这三条钉的是「白标由谁决定」：缺省不许白标、显式 app 才白标、拼错必须报错。
+// 第三条尤其重要 —— 静默退回 hosted 会让「我写了 app」变成「产物还是完整宿主」，
+// 而且没有任何提示，只有发布出去才被发现。
+
+fn manifest_with(presentation: Option<&str>) -> serde_json::Value {
+    let mut v = serde_json::json!({
+        "id": "landc.demo",
+        "name": "Demo",
+        "version": "1.0.0",
+        "platforms": ["win32"],
+        "entry": "webui/index.html",
+        "binary": { "win32": "demo.dll" }
+    });
+    if let Some(p) = presentation {
+        v["presentation"] = serde_json::Value::String(p.to_string());
+    }
+    v
+}
+
+#[test]
+fn presentation_defaults_to_hosted() {
+    let m = validate_manifest(&manifest_with(None), "0.1.0").expect("应当通过校验");
+    assert_eq!(
+        m.presentation,
+        crate::manifest::Presentation::Hosted,
+        "不声明就白标会把别人的宿主变成某个插件的应用"
+    );
+}
+
+#[test]
+fn presentation_app_is_parsed() {
+    let m = validate_manifest(&manifest_with(Some("app")), "0.1.0").expect("应当通过校验");
+    assert_eq!(m.presentation, crate::manifest::Presentation::App);
+}
+
+#[test]
+fn presentation_typo_is_rejected_not_silently_hosted() {
+    let e = validate_manifest(&manifest_with(Some("App")), "0.1.0")
+        .expect_err("大写 App 不是合法值，必须报错而不是静默退回 hosted");
+    assert!(
+        e.to_string().contains("presentation"),
+        "报错要点名是哪个字段：{e}"
+    );
+}
