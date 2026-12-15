@@ -210,3 +210,37 @@ fn window_size_is_optional_and_validated() {
     tall["window"] = serde_json::json!({ "width": 800, "height": 9000 });
     assert!(validate_manifest(&tall, "0.1.0").is_err());
 }
+
+/// D139：select 的选项可以来自 `optionsFrom`（动态）—— 静态 options 可省；
+/// 两者都没有必须拒；两者都有时静态是兜底、default 仍按静态校。
+#[test]
+fn select_options_from_is_accepted_and_required_when_no_static_options() {
+    let mut ok = manifest_with(None);
+    ok["settings"] = serde_json::json!([{
+        "key": "defaultNotebook", "title": "默认笔记本", "type": "select",
+        "optionsFrom": "note.notebook.options"
+    }]);
+    let m = validate_manifest(&ok, "0.1.0").expect("只有 optionsFrom 应合法");
+    let s = &m.settings[0];
+    assert_eq!(s.options_from.as_deref(), Some("note.notebook.options"));
+    assert!(s.options.is_empty());
+
+    // 两者都空 → 拒
+    let mut bad = manifest_with(None);
+    bad["settings"] = serde_json::json!([{ "key": "x", "title": "X", "type": "select" }]);
+    let e = validate_manifest(&bad, "0.1.0").expect_err("无 options/optionsFrom 必须拒");
+    assert!(
+        e.message.contains("optionsFrom"),
+        "错误应提到 optionsFrom：{}",
+        e.message
+    );
+
+    // 静态 + 动态（兜底）→ 合法，default 仍在静态里校
+    let mut both = manifest_with(None);
+    both["settings"] = serde_json::json!([{
+        "key": "y", "title": "Y", "type": "select",
+        "default": "a", "options": [{ "value": "a", "label": "A" }],
+        "optionsFrom": "note.notebook.options"
+    }]);
+    validate_manifest(&both, "0.1.0").expect("静态+动态应合法");
+}

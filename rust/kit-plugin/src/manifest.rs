@@ -389,9 +389,17 @@ pub struct SettingItem {
     pub min: Option<f64>,
     #[serde(default)]
     pub max: Option<f64>,
-    /// `select` 的候选项（`select` 必须非空）
+    /// `select` 的候选项（`select` 必须非空 —— 或给 `optionsFrom`，D139）
     #[serde(default)]
     pub options: Vec<SettingOption>,
+    /// `select` 的**动态**选项来源（D139）：一个方法名，宿主渲染设置页时调它，
+    /// 取 `{items: [{value, label}]}` 替换静态 `options`。
+    ///
+    /// 静态 `options` 可有可无：没有时它是唯一来源；有则作为调用失败
+    /// （插件没加载/报错）时的兜底。`value/label` 的键名与静态选项一致，
+    /// 前端不用改 —— 宿主把动态结果填回 `options` 再给前端。
+    #[serde(default, rename = "optionsFrom")]
+    pub options_from: Option<String>,
 }
 
 /// manifest 中静态声明的面板（VSCode 终端 / 输出 风格）
@@ -541,18 +549,28 @@ fn validate_settings(items: &[SettingItem]) -> Result<(), ManifestError> {
         }
         match it.kind {
             SettingKind::Select => {
-                if it.options.is_empty() {
+                // D139：静态 options 与动态 optionsFrom 至少给一个。
+                // 只给 optionsFrom 时 default 不在这里校（选项运行期才知道），
+                // 宿主拿到动态选项后再决定 default 是否有效。
+                let has_from = it
+                    .options_from
+                    .as_deref()
+                    .map(|s| !s.trim().is_empty())
+                    .unwrap_or(false);
+                if it.options.is_empty() && !has_from {
                     return Err(ManifestError::new(format!(
-                        "设置项 {} 是 select，必须有 options",
+                        "设置项 {} 是 select，必须有 options 或 optionsFrom",
                         it.key
                     )));
                 }
-                if let Some(d) = it.default.as_str() {
-                    if !it.options.iter().any(|o| o.value == d) {
-                        return Err(ManifestError::new(format!(
-                            "设置项 {} 的 default 不在 options 里",
-                            it.key
-                        )));
+                if !it.options.is_empty() {
+                    if let Some(d) = it.default.as_str() {
+                        if !it.options.iter().any(|o| o.value == d) {
+                            return Err(ManifestError::new(format!(
+                                "设置项 {} 的 default 不在 options 里",
+                                it.key
+                            )));
+                        }
                     }
                 }
             }
