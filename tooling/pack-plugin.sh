@@ -9,6 +9,7 @@
 #   bash tooling/pack-plugin.sh <插件目录> --mutate missing-panel   # 自检必须红
 #   bash tooling/pack-plugin.sh <插件目录> --mutate bad-binary
 #   bash tooling/pack-plugin.sh <插件目录> --mutate bad-version
+#   bash tooling/pack-plugin.sh <插件目录> --platform android --abi arm64-v8a   # D149 并回：android 交叉编（cargo ndk）
 #
 # 退出码：0 成功（--mutate 时为「变异被抓住」）｜1 自检不成立｜2 环境/参数问题
 #
@@ -40,6 +41,8 @@ OUT=""
 PROFILE="debug"
 OFFLINE=1
 MUTATE=""
+PLATFORM_ARG=""
+ABI="arm64-v8a"
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -47,14 +50,16 @@ while [ $# -gt 0 ]; do
     --online) OFFLINE=0; shift ;;
     --out) OUT="${2:?--out 需要路径}"; shift 2 ;;
     --mutate) MUTATE="${2:?--mutate 需要名字}"; shift 2 ;;
-    -h|--help) sed -n '2,32p' "$0"; exit 0 ;;
+    --platform) PLATFORM_ARG="${2:?--platform 需要值}"; shift 2 ;;
+    --abi) ABI="${2:?--abi 需要值}"; shift 2 ;;
+    -h|--help) sed -n '2,40p' "$0"; exit 0 ;;
     -*) echo "未知参数：$1" >&2; exit 2 ;;
     *) PLUGIN="$1"; shift ;;
   esac
 done
 
 if [ -z "$PLUGIN" ]; then
-  echo "用法：bash tooling/pack-plugin.sh <插件目录> [--release] [--out x.zip] [--online] [--mutate name]" >&2
+  echo "用法：bash tooling/pack-plugin.sh <插件目录> [--release] [--out x.zip] [--online] [--mutate name] [--platform <win32|darwin|linux|android>] [--abi arm64-v8a|x86_64]" >&2
   exit 2
 fi
 [ -d "$PLUGIN" ] || { echo "插件目录不存在：$PLUGIN" >&2; exit 2; }
@@ -74,11 +79,19 @@ fi
 command -v cargo >/dev/null 2>&1 || { echo "找不到 cargo" >&2; exit 2; }
 command -v python >/dev/null 2>&1 || { echo "找不到 python" >&2; exit 2; }
 
-case "$(uname -s)" in
-  MINGW*|MSYS*|CYGWIN*) PLATFORM="win32" ;;
-  Darwin) PLATFORM="darwin" ;;
-  Linux) PLATFORM="linux" ;;
-  *) echo "不认识的平台：$(uname -s)" >&2; exit 2 ;;
+if [ -n "$PLATFORM_ARG" ]; then
+  PLATFORM="$PLATFORM_ARG"
+else
+  case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*) PLATFORM="win32" ;;
+    Darwin) PLATFORM="darwin" ;;
+    Linux) PLATFORM="linux" ;;
+    *) echo "不认识的平台：$(uname -s)" >&2; exit 2 ;;
+  esac
+fi
+case "$PLATFORM" in
+  win32|darwin|linux|android) ;;
+  *) echo "不认识的 --platform：$PLATFORM（win32|darwin|linux|android）" >&2; exit 2 ;;
 esac
 
 echo "== 1/3 读工程（cargo metadata） =="
@@ -109,21 +122,38 @@ print("TARGET_DIR=%s" % m["target_directory"].replace(chr(92), "/"))
 ' "$PLUGIN/Cargo.toml")"
 echo "   crate=$CRATE_NAME  version=$CRATE_VERSION"
 
-echo "== 2/3 构建（$PROFILE） =="
-BUILD_ARGS=(--manifest-path "$PLUGIN/Cargo.toml")
-[ "$OFFLINE" = "1" ] && BUILD_ARGS=(--offline "${BUILD_ARGS[@]}")
-[ "$PROFILE" = "release" ] && BUILD_ARGS+=(--release)
-cargo build "${BUILD_ARGS[@]}" || { echo "构建失败" >&2; exit 2; }
-
+echo "== 2/3 构建（$PROFILE${PLATFORM_ARG:+，$PLATFORM，$ABI}） =="
 # cdylib 的文件名规则由 cargo/平台决定，不在这里硬编码（旧脚本在这里列了三条 case）。
 LIBSTEM="${CRATE_NAME//-/_}"
-BIN_DIR="$TARGET_DIR/$PROFILE"
-case "$PLATFORM" in
-  win32)  BIN_NAME="$LIBSTEM.dll" ;;
-  darwin) BIN_NAME="lib$LIBSTEM.dylib" ;;
-  linux)  BIN_NAME="lib$LIBSTEM.so" ;;
-esac
-BIN="$BIN_DIR/$BIN_NAME"
+if [ "$PLATFORM" = "android" ]; then
+  # D149 并回：Android 的 cdylib 走 cargo ndk 交叉编译（NDK + 对应 rust target），
+  # 产物路径是 `-o <dir>/<abi>/lib<stem>.so`，不是 `target/<triple>/<profile>` 的默认布局。
+  # 依赖 toolchain-env.sh 配好的 cargo-ndk 与 ANDROID_NDK_HOME（缺了给 2，别猜路径）。
+  command -v cargo-ndk >/dev/null 2>&1 || { echo "找不到 cargo-ndk（先 source toolchain-env.sh）" >&2; exit 2; }
+  [ -n "${ANDROID_NDK_HOME:-}" ] || { echo "ANDROID_NDK_HOME 没设（先 source toolchain-env.sh）" >&2; exit 2; }
+  case "$ABI" in arm64-v8a|x86_64|armeabi-v7a|x86) ;; *) echo "不认识的 --abi：$ABI" >&2; exit 2 ;; esac
+  NDK_OUT="$TARGET_DIR/ndk/plugin-pack"
+  NDK_ARGS=(-t "$ABI" -o "$NDK_OUT")
+  # cargo-ndk 自己先跑 `cargo metadata`（按 cwd）—— `--manifest-path` 架不住，
+  # 所以这里 cd 进插件目录（属该 workspace 的成员包，build 的就是它）。
+  NDK_BUILD_ARGS=()
+  [ "$OFFLINE" = "1" ] && NDK_BUILD_ARGS+=(--offline)
+  [ "$PROFILE" = "release" ] && NDK_BUILD_ARGS+=(--release)
+  ( cd "$PLUGIN" && cargo ndk "${NDK_ARGS[@]}" build "${NDK_BUILD_ARGS[@]}" ) || { echo "cargo ndk 构建失败" >&2; exit 2; }
+  BIN="$NDK_OUT/$ABI/lib$LIBSTEM.so"
+else
+  BUILD_ARGS=(--manifest-path "$PLUGIN/Cargo.toml")
+  [ "$OFFLINE" = "1" ] && BUILD_ARGS=(--offline "${BUILD_ARGS[@]}")
+  [ "$PROFILE" = "release" ] && BUILD_ARGS+=(--release)
+  cargo build "${BUILD_ARGS[@]}" || { echo "构建失败" >&2; exit 2; }
+  BIN_DIR="$TARGET_DIR/$PROFILE"
+  case "$PLATFORM" in
+    win32)  BIN_NAME="$LIBSTEM.dll" ;;
+    darwin) BIN_NAME="lib$LIBSTEM.dylib" ;;
+    linux)  BIN_NAME="lib$LIBSTEM.so" ;;
+  esac
+  BIN="$BIN_DIR/$BIN_NAME"
+fi
 [ -f "$BIN" ] || { echo "构建完却没找到 cdylib：$BIN（crate-type 里有没有 cdylib？）" >&2; exit 2; }
 
 if [ -z "$OUT" ]; then
