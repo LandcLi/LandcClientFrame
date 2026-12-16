@@ -270,17 +270,6 @@ pub struct PluginManifest {
     /// 所以这里也必须可选（同一个理由：能过校验的 manifest 必须能被 serde 读进来）
     #[serde(default)]
     pub capabilities: ManifestCapabilities,
-    /// **带票的调用方**要调这个方法，票上必须覆盖什么：`方法 → "资源:动作"`。
-    ///
-    /// 为什么需要它：`host_call` 的方法名能按命名空间翻译成票上的动作
-    /// （`perm::action_of`），但插件自己的业务方法（`note.add` / `bookmark.save`）
-    /// 宿主不认识 —— 只有插件知道「这个方法动的是哪个资源、读还是写」。
-    /// 没有这张表，一张只读票照样能调 `note.add`，而**不会有任何报错**。
-    ///
-    /// 缺省为空 = 一个方法都不能被带票的调用方调用（fail-closed）。
-    /// 不带票的本地宿主（D017）不受影响，这是产品语义。
-    #[serde(default)]
-    pub requires: std::collections::BTreeMap<String, String>,
     /// 对外暴露的方法清单（其他插件可通过 plugin.call 调用）
     /// 用于详情页展示「其他插件可用接口」
     #[serde(default)]
@@ -680,41 +669,6 @@ pub fn validate_manifest(raw: &serde_json::Value, host_version: &str) -> Result<
         }
     }
 
-    // 解析 requires：带票的调用方要调某个方法，票上必须覆盖什么。
-    // 格式 `"方法": "资源:动作"`，动作只有 read / write 两个 —— 填错就整包拒，
-    // 不「跳过这一条」：跳过的表现是「这个方法对所有票都放行」，而没有任何报错。
-    let mut requires: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
-    if let Some(req_val) = obj.get("requires") {
-        let req_obj = req_val
-            .as_object()
-            .ok_or_else(|| ManifestError::new("requires 必须是对象（方法 → \"资源:动作\"）"))?;
-        for (method, spec_val) in req_obj {
-            // 键就是插件自己的方法名，**不要求带点**：`echo` 是合法的方法名，
-            // 而「必须形如 ns.method」这条规矩会把夹具和简单插件一起挡在门外。
-            if method.trim().is_empty() || method.chars().any(char::is_whitespace) {
-                return Err(ManifestError::new(format!(
-                    "requires 的键必须是不含空白的非空方法名（收到 {method:?}）"
-                )));
-            }
-            let spec = spec_val
-                .as_str()
-                .ok_or_else(|| ManifestError::new(format!("requires[{method}] 必须是字符串")))?;
-            let (resource, action) = spec.split_once(':').ok_or_else(|| {
-                ManifestError::new(format!(
-                    "requires[{method}] 必须形如 资源:动作（收到 {spec:?}）"
-                ))
-            })?;
-            if resource.is_empty()
-                || !(action == "read" || action == "write" || action == "delete")
-            {
-                return Err(ManifestError::new(format!(
-                    "requires[{method}] 的资源不能为空、动作只能是 read/write/delete（收到 {spec:?}）"
-                )));
-            }
-            requires.insert(method.clone(), spec.to_string());
-        }
-    }
-
     // 解析 exports：方法清单（用于详情页展示）
     let mut exports: Vec<ExportMethod> = Vec::new();
     if let Some(exp_val) = obj.get("exports") {
@@ -880,7 +834,6 @@ pub fn validate_manifest(raw: &serde_json::Value, host_version: &str) -> Result<
         entry: entry.to_string(),
         binary,
         capabilities,
-        requires,
         exports,
         presentation,
         homepage,
