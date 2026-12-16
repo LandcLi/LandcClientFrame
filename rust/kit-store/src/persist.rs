@@ -309,6 +309,36 @@ pub fn write_atomic<T: PersistStore>(path: &Path, store: &T) -> CoreResult<()> {
     Ok(())
 }
 
+/// 原子写一份**任意文本**（不要求是 [`PersistStore`] 的 JSON 库）。
+///
+/// 与 [`write_atomic`] 同一套「tmp → fsync → rename → sync_dir」流程；
+/// **不做 `.bak` 备份轮换** —— 备份是「整库」语义（一个库一份），
+/// 插件自己的普通文件不该凭空多出 .bak。
+///
+/// 用途：宿主 `host_call` 的 `fs.write` 原子化（D144）——
+/// 「tmp + rename」在这一层只有这一处实现，宿主不自己再写一份。
+pub fn write_text_atomic(path: &Path, text: &str) -> CoreResult<()> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)?;
+        }
+    }
+    // ｜不沿用 `path.with_extension("json.tmp")`：那是给 .json 库用的；这里文件名任意。
+    let mut tmp_os = path.as_os_str().to_os_string();
+    tmp_os.push(".tmp");
+    let tmp = PathBuf::from(tmp_os);
+
+    // 与 write_atomic 同一口径：上一次写失败留下的 .tmp 先清掉，别让它把这里变永久只读。
+    let _ = fs::remove_file(&tmp);
+    if let Err(e) = write_and_sync(&tmp, text.as_bytes()) {
+        let _ = fs::remove_file(&tmp);
+        return Err(e);
+    }
+    fs::rename(&tmp, path)?;
+    sync_dir(path.parent());
+    Ok(())
+}
+
 /// 写文件并**确保内容真的落到存储设备上**。
 ///
 /// `fs::write` 只把数据交给 OS 就返回；换成 `File` + `write_all` 唯一的目的
