@@ -17,6 +17,6 @@ pub mod persist;
 
 pub use merge::{merge_stores, Conflict, ConflictKind, MergeReport, Side};
 pub use persist::{
-    file_stamp, load_or_bootstrap, read_snapshot, save, trace, trace_ids, write_atomic,
-    write_text_atomic, FileStamp, PersistStore, WriteLock,
+    file_stamp, load_or_bootstrap, lock_file, read_snapshot, save, trace, trace_ids, unlock_file,
+    write_atomic, write_text_atomic, write_text_atomic_backup, FileStamp, PersistStore, WriteLock,
 };

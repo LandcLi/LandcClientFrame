@@ -318,12 +318,25 @@ pub fn write_atomic<T: PersistStore>(path: &Path, store: &T) -> CoreResult<()> {
 /// 用途：宿主 `host_call` 的 `fs.write` 原子化（D144）——
 /// 「tmp + rename」在这一层只有这一处实现，宿主不自己再写一份。
 pub fn write_text_atomic(path: &Path, text: &str) -> CoreResult<()> {
+    write_text_atomic_impl(path, text, false)
+}
+
+/// 与 [`write_text_atomic`] 同一套，但**写前轮换 `.bak`**（单代，`<名>.bak`）——
+/// 和 [`write_atomic`] 的备份规则同一份（[`rotate_backup`]）：只有主文件存在且非空
+/// 才轮换，空主文件直接删掉、不拿它顶掉可能有效的旧备份。
+///
+/// 用途：宿主 `fs.write` 的 `backup: true`（D148 —— note 的库要 .bak 恢复）；
+/// 通用 fs 写默认**不带**（插件普通文件不该凭空多 .bak）。
+pub fn write_text_atomic_backup(path: &Path, text: &str) -> CoreResult<()> {
+    write_text_atomic_impl(path, text, true)
+}
+
+fn write_text_atomic_impl(path: &Path, text: &str, backup: bool) -> CoreResult<()> {
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
             fs::create_dir_all(parent)?;
         }
     }
-    // ｜不沿用 `path.with_extension("json.tmp")`：那是给 .json 库用的；这里文件名任意。
     let mut tmp_os = path.as_os_str().to_os_string();
     tmp_os.push(".tmp");
     let tmp = PathBuf::from(tmp_os);
@@ -334,9 +347,32 @@ pub fn write_text_atomic(path: &Path, text: &str) -> CoreResult<()> {
         let _ = fs::remove_file(&tmp);
         return Err(e);
     }
+    if backup && path.exists() {
+        let bak = backup_path(path);
+        let healthy = fs::metadata(path).map(|m| m.len() > 0).unwrap_or(false);
+        if healthy {
+            rotate_backup(path, &bak);
+        } else {
+            fs::remove_file(path)?;
+        }
+    }
     fs::rename(&tmp, path)?;
     sync_dir(path.parent());
     Ok(())
+}
+
+/// 手动锁（不持 guard，显式 [`unlock_file`]）—— 给宿主 `host_call` 的 `fs.lock`（D148）：
+/// 插件跨多次 host_call 持锁（拿锁 → 读/合并/写 → 放锁），不能靠 Rust 的 Drop。
+///
+/// 与 [`WriteLock`] 同一份实现（[`acquire_lock_file`]：O_EXCL 创建 `<名>.lock` +
+/// stale 回收 + 短暂重试）。**同一进程内也互斥**（锁文件是文件系统级）。
+pub fn lock_file(path: &Path) -> CoreResult<()> {
+    acquire_lock_file(&lock_path(path))
+}
+
+/// 释放 [`lock_file`] 拿到的锁（删 `<名>.lock`；不存在不算错）。
+pub fn unlock_file(path: &Path) {
+    let _ = fs::remove_file(lock_path(path));
 }
 
 /// 写文件并**确保内容真的落到存储设备上**。
@@ -404,41 +440,47 @@ impl WriteLock {
     /// 抢锁；拿不到就短暂重试，超时才报错（不无限等，避免 UI 卡死）。
     pub fn acquire(path: &Path) -> CoreResult<Self> {
         let lock = lock_path(path);
-        if let Some(parent) = lock.parent() {
-            if !parent.as_os_str().is_empty() {
-                fs::create_dir_all(parent)?;
-            }
+        acquire_lock_file(&lock)?;
+        Ok(Self { path: lock })
+    }
+}
+
+/// 拿 `<名>.lock` 文件锁（O_EXCL）：[`WriteLock::acquire`] 与 [`lock_file`] 共用这一份。
+fn acquire_lock_file(lock: &Path) -> CoreResult<()> {
+    if let Some(parent) = lock.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)?;
         }
-        let deadline = Instant::now() + LOCK_TIMEOUT;
-        loop {
-            match fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&lock)
-            {
-                Ok(mut f) => {
-                    use std::io::Write;
-                    let _ = write!(f, "{}", std::process::id());
-                    return Ok(Self { path: lock });
-                }
-                Err(e) if e.kind() == ErrorKind::AlreadyExists => {
-                    if is_stale(&lock) {
-                        // 上一个写者崩了，锁留了下来；回收后立刻重试。
-                        // 追踪它：回收活锁 = 两个写者同时进临界区，是最直接的丢记录原因。
-                        trace("LOCK stale-steal");
-                        let _ = fs::remove_file(&lock);
-                        continue;
-                    }
-                    if Instant::now() >= deadline {
-                        trace("LOCK timeout");
-                        return Err(CoreError::Io(
-                            "另一个实例正在写入这份数据，请稍后重试".to_string(),
-                        ));
-                    }
-                    std::thread::sleep(Duration::from_millis(15));
-                }
-                Err(e) => return Err(e.into()),
+    }
+    let deadline = Instant::now() + LOCK_TIMEOUT;
+    loop {
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(lock)
+        {
+            Ok(mut f) => {
+                use std::io::Write;
+                let _ = write!(f, "{}", std::process::id());
+                return Ok(());
             }
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+                if is_stale(lock) {
+                    // 上一个写者崩了，锁留了下来；回收后立刻重试。
+                    // 追踪它：回收活锁 = 两个写者同时进临界区，是最直接的丢记录原因。
+                    trace("LOCK stale-steal");
+                    let _ = fs::remove_file(lock);
+                    continue;
+                }
+                if Instant::now() >= deadline {
+                    trace("LOCK timeout");
+                    return Err(CoreError::Io(
+                        "另一个实例正在写入这份数据，请稍后重试".to_string(),
+                    ));
+                }
+                std::thread::sleep(Duration::from_millis(15));
+            }
+            Err(e) => return Err(e.into()),
         }
     }
 }
