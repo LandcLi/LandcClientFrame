@@ -105,29 +105,6 @@ mutate "去掉 rotate_backup → 备份那条必须红" \
             // MUTATION: 不轮换备份
         } else {'
 
-echo "== 变异 3：票没覆盖的资源被当成全权（D021 那个真洞）"
-mutate "from_caps 对未覆盖资源返回 All → 隔离那条必须红" \
-  "rust/kit-ticket/src/ticket.rs" \
-  '        self.scopes
-            .iter()
-            .find(|(r, _)| r == &resource)
-            .map(|(_, s)| *s)
-            .unwrap_or(ReadScope::Denied)' \
-  '        self.scopes
-            .iter()
-            .find(|(r, _)| r == &resource)
-            .map(|(_, s)| *s)
-            .unwrap_or(ReadScope::All)'
-
-echo "== 变异 4：资源名的线上格式被改（旧票会全部作废）"
-# 注意：去掉 `#[serde(transparent)]` **不是**有效变异 —— newtype struct 的默认行为
-# 就是序列化成内层值，删掉它照样是 `"bookmark"`。第一版这么写、变异「没红」，
-# 差点被记成「断言不灵」。真正会改线上格式的是往名字里加前缀。
-mutate "资源名加上前缀 → 线上格式那条必须红" \
-  "rust/kit-ticket/src/ticket.rs" \
-  '        Resource(name.into())' \
-  '        Resource(format!("res:{}", name.into()))'
-
 echo
 echo "== 收尾对账"
 now="$(git hash-object -- "$TOUCHED" 2>/dev/null)"

@@ -5,7 +5,7 @@ Landc 生态共享的**三语言**底座：Rust 内核库、Flutter UI 包、Web
 
 ```
 contracts/   跨语言唯一共享物（只有 JSON，没有代码）
-rust/        kit-err · kit-store · kit-ticket · kit-http · kit-mcp · kit-plugin
+rust/        kit-err · kit-store · kit-http · kit-mcp · kit-plugin
 examples/    hello-plugin —— 最小第三方插件（只依赖 kit-plugin）
 dart/        landc_kit_ui —— 语义 token / 整主题 / 8 个结构组件
 web/         @landc/kit-ui —— 同一组组件的框架无关实现（纯 spec + CSS）
@@ -61,7 +61,6 @@ tooling/     生成器 · 隔离检查器 · 变异 · 消费方对账 · 三形
 |---|---|---|
 | `kit-plugin` | **插件契约**：C ABI 签名（v2/v3）· 缓冲区协议（64 KiB 起 / 256 MiB 上限 / 含 NUL 字节数）· 信封 · 错误码 3xx · manifest 表 | 加载器、安装、权限、任何平台依赖（tauri / sqlite / http） |
 | `kit-store` | 原子写 / `.bak` 单代轮换 / 损坏恢复 / 写锁 / 三向合并 | 应用的实体 CRUD、搜索、视图 |
-| `kit-ticket` | 票结构 / 验签 / 能力 / 读范围 / 六种拒因 / 撤销表 / `AuthContext` | **签发器**（各应用一份）、读写视图 |
 | `kit-http` | 请求解析（含 chunked）/ query 解码 / 响应 / `serve` 与可停止的 `serve_controlled` | 路由与 handler |
 | `kit-mcp` | JSON-RPC 2.0 信封 / `initialize`·`tools/list`·`tools/call` 形状 / Streamable HTTP 无状态适配 | 端点与注册表、工具转发 |
 | `kit-err` | 43 行的公共错误类型 | — |

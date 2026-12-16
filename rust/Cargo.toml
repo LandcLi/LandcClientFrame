@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["kit-err", "kit-store", "kit-ticket", "kit-http", "kit-mcp", "kit-plugin"]
+members = ["kit-err", "kit-store", "kit-http", "kit-mcp", "kit-plugin"]
 
 [workspace.package]
 version = "0.1.0"
@@ -11,8 +11,6 @@ license = "MIT"
 kit-err = { path = "kit-err" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-base64 = "0.21"
-ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
 
 [profile.release]
 opt-level = "s"

@@ -18,7 +18,7 @@ impl CoreError {
     ///
     /// # 为什么在 1xx 段
     ///
-    /// 码要**自带域信息**。`kit-ticket` 的 `DenyReason::code()` 在 2xx 段，
+    /// 码要**自带域信息**（D141：kit-ticket 已清；原 `DenyReason::code()` 在 2xx 段），
     /// 分段之后 C 侧拿到一个数字就知道该去问哪一层，不需要额外传 domain。
     /// 0 保留给成功。3xx 留给将来的宿主 / 加载器。
     ///
