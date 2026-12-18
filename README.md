@@ -9,7 +9,7 @@ rust/        kit-err · kit-store · kit-http · kit-mcp · kit-plugin
 examples/    hello-plugin —— 最小第三方插件（只依赖 kit-plugin）
 dart/        landc_kit_ui —— 语义 token / 整主题 / 8 个结构组件
 web/         @landc/kit-ui —— 同一组组件的框架无关实现（纯 spec + CSS）
-tooling/     生成器 · 隔离检查器 · 变异 · 消费方对账 · 三形态构建
+tooling/     生成器 · 隔离检查器 · 变异 · 消费方对账 · 两产物构建（插件包 + 应用）
 ```
 
 ## 语言隔离（这是这个仓库存在的技术前提）
@@ -72,26 +72,26 @@ tooling/     生成器 · 隔离检查器 · 变异 · 消费方对账 · 三形
 出现就是切错了边界。`Resource` 是开放名（`Resource::new("bookmark")`），
 kit 不认识任何应用。
 
-## 插件：一条命令出三种形态
+## 插件：一条命令出两种产物（插件包 + 插件自己的应用）
 
-D068 的验收标准不是「能打包」，是「用户只写插件代码，却能拿到三种产物」。
+D068/D152 的验收标准不是「能打包」，是「用户只写插件代码，却能拿到两种产物」。
 这里就是那条命令（对**任意**插件成立，不认具体业务）：
 
 ```bash
 bash tooling/build-artifacts.sh examples/hello-plugin
 ```
 
-| 形态 | 怎么来 | 判据（脚本每次真跑） |
+| 产物 | 怎么来 | 判据（脚本每次真跑） |
 |---|---|---|
-| ① 插件包 `.zip` | `cdylib` + manifest + 面板 | 包内条目与 manifest 逐项对账（4 条变异都能让它红） |
-| ② 独立桌面程序 | 同一个 crate 链进宿主（`--features embed-external`） | 磁盘上**没有**插件二进制 + 声明的导出都路由得到 + 有一个真的执行成功 + 未声明方法被拒 |
-| ③ 独立程序 + 模块导出 | 同一个 crate 当 `rlib` 编进普通 exe | `invoke.module.same_as_abi` 必须为真（两个出口看到同一结果） |
+| ① 插件包 `.zip` | `cdylib` + manifest + 面板（装进宿主 dlopen） | 包内条目与 manifest 逐项对账（4 条变异都能让它红） |
+| ② 插件自己的应用 | `gen-app.sh` 生成身份/窗口/dist，`host-app` 应用壳内嵌主插件与依赖 | `--self-test --data-dir <空目录>`：按 manifest.exports 逐条调用全部路由到 + 入口已铺 |
 
-三个生成器各管一段，都不认识任何具体业务：`pack-plugin.sh`（读 `cargo metadata` 与
-manifest，不猜名字和版本）、`gen-standalone.sh`（按 `exports` 生成驱动器，插件作者不用写
-第二个程序）、`gen-embed.sh`（把插件写进宿主的内嵌位；宿主对「你是谁」一无所知）。
+**没有第三种形态**（旧的「独立程序 + 模块导出」已废弃并删除 `gen-standalone.sh`）。
+生成器各管一段，都不认识任何具体业务：`pack-plugin.sh`（读 `cargo metadata` 与
+manifest，不猜名字和版本）、`gen-embed.sh`（把插件写进内嵌位；可递归带上依赖插件）、
+`gen-app.sh`（按 manifest 生成应用身份与窗口/入口）。
 
-**没出 ② 就不许叫三形态**：`--no-host` 或找不到宿主时脚本以退出码 **3** 结束，
+**没出 ② 就不许叫两形态齐**：`--no-host` 或找不到应用壳时脚本以退出码 **3** 结束，
 而不是 0 —— 「缺一项但退出码 0」是最容易被下游当成成功的那种谎。
 
 ## 为什么有这个仓库
