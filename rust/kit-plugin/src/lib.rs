@@ -25,8 +25,9 @@ pub use abi::{
     InvokeEnvelope, InvokeError, StaticAbi, INITIAL_BUF, MAX_BUF,
 };
 pub use manifest::{
-    current_platform, validate_manifest, ManifestError, ManifestPanel, ManifestSidebarView,
-    Permissions, PluginManifest,
+    current_platform, validate_manifest, HostedUiEntry, HostedUiKind, HostedUiMode,
+    HostedUiPlacement, ManifestError, ManifestPanel, ManifestSidebarView, Permissions,
+    PluginManifest,
 };
 
 #[cfg(test)]

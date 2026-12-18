@@ -5,7 +5,7 @@
 #
 # 产物：
 #   ① <id>-<version>.zip          插件包：cdylib + manifest + 面板
-#   ② landc-xian-host(.exe)       独立桌面程序：宿主 + 这一个插件（代码链接在 exe 里）
+#   ② <id>.exe（如 landc-note.exe）  这个插件自己的应用（身份/窗口/入口来自 manifest，无宿主外壳）
 #      + WebView2Loader.dll       Tauri 在 Windows 上动态链接它，必须与 exe 同目录
 #   ③ landc-standalone(.exe)      独立程序 + 模块导出：rlib 编进普通 exe，两个出口
 #
@@ -153,90 +153,66 @@ LOADER_NOTE=""
 if [ "$WANT_HOST" = "0" ]; then
   echo "  跳过：--no-host。这一轮只有 ①③，**不是三形态**。"
 else
-  if [ ! -d "$HOST/host-tauri/src-tauri" ]; then
-    echo "  跳过：找不到宿主 $HOST（用 --host 指定，或用 --no-host 明确不要）。"
+  if [ ! -d "$HOST/host-app/src" ]; then
+    echo "  跳过：找不到应用壳 $HOST/host-app（用 --host 指定，或用 --no-host 明确不要）。"
     echo "  这一轮只有 ①③，**不是三形态**。"
   else
-    bash "$FRAME/tooling/gen-embed.sh" "$PLUGIN" "$HOST" >/dev/null || {
-      echo "② 生成内嵌位失败" >&2; exit 1; }
-    HOST_ROOT="$HOST/host-tauri/src-tauri"
+    # D152：② 是「把这个插件编成它自己的应用」——不是宿主内嵌插件。
+    # gen-app 生成内嵌位（主插件 + manifest.dependencies）+ 应用身份
+    # （tauri.conf.json：productName / identifier / version / frontendDist / icon）。
+    GEN_LOG="$OUT/.gen-app.log"
+    bash "$FRAME/tooling/gen-app.sh" "$PLUGIN" "$HOST" > "$GEN_LOG" 2>&1 || {
+      echo "② 生成应用身份失败：" >&2; tail -12 "$GEN_LOG" >&2; exit 1; }
+    APP_OUT_BASE="$(sed -n 's/.*OUT_BASE=//p' "$GEN_LOG" | tail -1 | tr -d '\r')"
+    [ -n "$APP_OUT_BASE" ] || APP_OUT_BASE="$PLUGIN_ID"
+    rm -f "$GEN_LOG"
+    APP_BIN="$APP_OUT_BASE$SOEXT"
+    APP_ROOT="$HOST/host-app"
+    TARGET_DIR="$HOST/host-tauri/src-tauri/target"
 
-    # 前端产物必须是真的。仓库里长期提交着一个 42 字节的
-    # `<title>placeholder</title>` 占位页，而 `cargo build` 不会跑 vite ——
-    # 于是 exe 编得出来、探针也过（探针不开窗口），双击却只有一片空白。
-    # 这种失败**不会让任何断言变红**，只能在这里挡住。
-    DIST="$HOST/host-tauri/dist"
-    dist_ok() {
-      [ -f "$DIST/index.html" ] || return 1
-      [ "$(wc -c < "$DIST/index.html")" -gt 200 ] || return 1
-      [ -d "$DIST/assets" ] || return 1
-      return 0
-    }
-    if ! dist_ok; then
-      echo "  前端 dist 是占位页（$(wc -c < "$DIST/index.html" 2>/dev/null || echo 0) B），先跑一次构建"
-      # vite 的 emptyOutDir 走 node 的 rmSync。这台机器上 node 被 safe-delete 接管，
-      # 而 SMB 盘没有回收站 → 删目录直接失败，表现为「构建刚开始就报 trash 操作失败」。
-      # 先用 python 清（它不经那个 shim），再让 vite 面对一个不存在的目录。
-      python -c 'import shutil,sys; shutil.rmtree(sys.argv[1], ignore_errors=True)' "$DIST" 2>/dev/null || true
-      ( cd "$HOST/host-tauri" && npm run build >/dev/null 2>&1 ) || {
-        echo "② 前端构建失败：cd $HOST/host-tauri && npm run build" >&2; exit 1; }
-      dist_ok || { echo "② 前端构建完 dist 仍不像真产物（$DIST）" >&2; exit 1; }
-      echo "  → 前端已重建（$(wc -c < "$DIST/index.html") B + assets/）"
-    fi
+    # custom-protocol：把生成的 dist（插件 entry 所在目录）编进 exe，
+    # 否则窗口会去连开发服务器 —— 表现为窗口打开但一片空白，退出码还是 0。
+    ( cd "$APP_ROOT" && CARGO_TARGET_DIR="$TARGET_DIR" cargo build --offline "${PROFILE_ARGS[@]}" --features custom-protocol ) || {
+      echo "② 编译应用失败" >&2; exit 1; }
+    BUILT="$TARGET_DIR/$PROFILE/landc-app$SOEXT"
+    [ -f "$BUILT" ] || { echo "② 编完却找不到应用产物：$BUILT" >&2; exit 1; }
+    HOST_OUT="$OUT/$APP_BIN"
+    cp "$BUILT" "$HOST_OUT" || { echo "② 拷应用产物失败" >&2; exit 1; }
 
-    # `custom-protocol` 是 tauri build 的生产形态：资源走自定义协议而不是
-    # 开发服务器。少了它，产物在装了 WebView2 的机器上表现为「窗口正常、
-    # 里面空白」，退出码仍是 0。
-    ( cd "$HOST_ROOT" && cargo build --offline "${PROFILE_ARGS[@]}" --features embed-external,custom-protocol ) || {
-      echo "② 编宿主失败" >&2; exit 1; }
-    HOSTBIN="$HOST_ROOT/target/$PROFILE/landc-xian-host$SOEXT"
-    [ -f "$HOSTBIN" ] || { echo "② 编完却找不到宿主产物：$HOSTBIN" >&2; exit 1; }
-    HOST_OUT="$OUT/$(basename "$HOSTBIN")"
-    cp "$HOSTBIN" "$HOST_OUT" || { echo "② 拷宿主失败" >&2; exit 1; }
-
-    # Tauri 的 Windows 构建**动态**链接 WebView2Loader.dll。只拷 exe 出去，
-    # 拿到的人一执行就 127 退出 —— 而 127 不会让任何断言变红，只会让人打不开。
-    LOADER="$HOST_ROOT/target/$PROFILE/WebView2Loader.dll"
+    # Tauri 的 Windows 构建动态链接 WebView2Loader.dll，必须与 exe 同目录。
+    LOADER="$TARGET_DIR/$PROFILE/WebView2Loader.dll"
     LOADER_NOTE=""
     if [ -f "$LOADER" ]; then
       cp "$LOADER" "$OUT/" || { echo "② 拷 WebView2Loader.dll 失败" >&2; exit 1; }
       LOADER_NOTE="WebView2Loader.dll"
     fi
 
-    # 真跑一次：形态判据（磁盘上没有插件二进制）+ exports 正负对照。
-    EMB_DATA="$(mktemp -d -t landc-embedded-check-XXXXXX)"
-    EMB_LOG="$EMB_DATA/probe.jsonl"
-    ( cd "$OUT" && "./$(basename "$HOST_OUT")" --e2e-embedded-exports --data-dir "$EMB_DATA/data" > "$EMB_LOG" 2>&1 )
-    EMB_RC=$?
-    if [ "$EMB_RC" -ne 0 ]; then
-      echo "② 探针不通过（退出码 $EMB_RC）：" >&2; tail -12 "$EMB_LOG" >&2; exit 1
+    # 真跑一次（不建窗口）：--self-test 加载应用内嵌的主插件，按 manifest.exports
+    # 逐条调用，检查每条都路由到（NO_METHOD 算失败；参数不符的业务错不算）+ 入口已铺。
+    APP_DATA="$(mktemp -d -t landc-app-check-XXXXXX)"
+    TEST_LOG="$APP_DATA/self-test.json"
+    ( cd "$OUT" && "./$APP_BIN" --self-test --data-dir "$APP_DATA/data" > "$TEST_LOG" 2>&1 )
+    APP_RC=$?
+    if [ "$APP_RC" -ne 0 ]; then
+      echo "② 自检不通过（退出码 $APP_RC）：" >&2; tail -12 "$TEST_LOG" >&2; exit 1
     fi
-    python - "$EMB_LOG" <<'PY' || { echo "② 自检不成立（见上）" >&2; exit 1; }
+    python - "$TEST_LOG" <<'PYCHECK' || { echo "② 自检不成立（见上）" >&2; exit 1; }
 import json, sys
-# 同上：宿主的 `[manager] …` 日志与 JSONL 混在一个文件里，只认 `{` 开头的行。
-lines = [json.loads(l) for l in open(sys.argv[1], encoding="utf-8").read().splitlines()
+lines = [l for l in open(sys.argv[1], encoding="utf-8").read().splitlines()
          if l.strip().startswith("{")]
-by = {}
-for l in lines:
-    by.setdefault(l["step"], []).append(l)
-bin_step = by.get("form.binary", [{}])[0]
-if bin_step.get("data", {}).get("present") is not False:
-    sys.exit(f"  form.binary: 磁盘上仍有插件二进制（{bin_step.get('data')}）—— 那不是内嵌")
-exports = {k: v[0] for k, v in by.items() if k.startswith("export.") and k != "export.unknown_rejected"}
-if not exports:
-    sys.exit("  一个 export.* 步骤都没有（manifest 的 exports 是空的？）")
-bad = [k for k, v in exports.items() if not v["ok"]]
-if bad:
-    sys.exit(f"  这些导出路由不到：{bad}")
-if not by.get("export.unknown_rejected", [{}])[0].get("ok"):
-    sys.exit("  没声明的方法**没有**被拒 —— 说明「全都通了」只是宿主什么都接")
-executed = by.get("form.executed", [{}])[0]
-if not executed.get("ok"):
-    sys.exit(f"  声明了 {executed.get('data', {}).get('declared')} 个导出，却**没有一个真的执行成功**"
-             "（路由得到 ≠ 插件真跑了；宿主加载失败也不是 NO_METHOD）")
-print(f"  ✅ 自检：代码在 exe 里（无二进制），{len(exports)} 条导出全通，未声明方法被拒")
-PY
-    rm -rf "$EMB_DATA" 2>/dev/null || true
+if not lines:
+    sys.exit("  自检没有 JSON 输出")
+r = json.loads(lines[-1])
+if not r.get("ok"):
+    sys.exit(f"  自检不成立：{r}")
+if not r.get("entry"):
+    sys.exit(f"  入口文件没铺到 plugins/<id>/<entry>：{r}")
+if r.get("routed", 0) != r.get("exports", -1):
+    sys.exit(f"  有导出没路由到：{r}")
+print(f"  ✅ 自检：{r.get('plugin')} {r.get('version')} —— {r.get('exports')} 条导出全路由"
+      f"（{r.get('okCalls')} 条直接成功），入口已铺，数据落 {r.get('dataDir')}")
+PYCHECK
+    rm -rf "$APP_DATA" 2>/dev/null || true
     FORMS=3
     echo "  → $HOST_OUT  ($(wc -c < "$HOST_OUT" | tr -d ' ') B)${LOADER_NOTE:+（+ $LOADER_NOTE）}"
   fi
@@ -252,7 +228,7 @@ cat > "$OUT/ARTIFACTS.md" <<EOF
 | 文件 | 是什么 | 怎么验（脚本已跑过） |
 |---|---|---|
 | \`$PLUGIN_ID-$PLUGIN_VER.zip\` | ① 插件包：宿主 \`dlopen\` 的二进制 + manifest + 面板 | 装进宿主；包内条目与 manifest 逐项对账 |
-| \`$(basename "$HOST_OUT" 2>/dev/null || echo '（本轮未出）')\`${LOADER_NOTE:+ + \`$LOADER_NOTE\`} | ② 独立桌面程序：宿主 + 这一个插件，插件代码**链接在 exe 里**。\`WebView2Loader.dll\` 是 Tauri 的运行时依赖，必须与 exe 同目录 | \`--e2e-embedded-exports --data-dir <空目录>\`：断言磁盘上没有插件二进制、声明的导出全路由、未声明方法被拒 |
+| \`$(basename "$HOST_OUT" 2>/dev/null || echo '（本轮未出）')\`${LOADER_NOTE:+ + \`$LOADER_NOTE\`} | ② 独立应用：**这个插件自己的应用**（身份/窗口/入口来自 manifest，无宿主外壳）。\`WebView2Loader.dll\` 是 Tauri 的运行时依赖，必须与 exe 同目录 | \`--self-test --data-dir <空目录>\`：加载内嵌主插件，按 manifest.exports 逐条调用 -- 断言全部路由到（NO_METHOD 算失败）+ 入口已铺 |
 | \`$(basename "$SA_OUT")\` | ③ 独立程序 + 模块导出：\`rlib\` 编进普通 exe，可走 ABI 也可 \`use landc_standalone::Runner\` | 直接运行；断言 \`invoke.module.same_as_abi\` 为真 |
 
 三种产物都是**同一个插件 crate** 换链接目标得来（D068）：

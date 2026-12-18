@@ -235,6 +235,70 @@ pub enum Presentation {
     App,
 }
 
+/// 宿主托管的 UI 组件**种类**（D152）。
+///
+/// 现在只有一种：`settings` —— 宿主按 `manifest.settings` 渲染的设置表单。
+/// 以后可以扩（页面型托管视图等），但只认声明过的值，拼错就报错。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HostedUiKind {
+    /// 宿主渲染的设置页（条目来自 `manifest.settings`）
+    Settings,
+}
+
+/// 托管 UI 组件贴在界面的哪个角（D152）—— 由插件作者声明，宿主/应用壳照此摆放。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum HostedUiPlacement {
+    TopRight,
+    TopLeft,
+    BottomRight,
+    BottomLeft,
+}
+
+impl Default for HostedUiPlacement {
+    fn default() -> Self {
+        HostedUiPlacement::TopRight
+    }
+}
+
+/// 托管 UI 组件在哪种**形态**下显示（D152）。
+///
+/// 关键语义：作者只声明，不写代码判断「我现在是插件还是应用」——
+/// 由载体按自己当前的形态过滤。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HostedUiMode {
+    /// 仅作为独立应用时显示（作为插件时不显示）
+    App,
+    /// 仅作为插件（装在宿主里）时显示
+    Plugin,
+}
+
+fn default_hosted_show_in() -> Vec<HostedUiMode> {
+    vec![HostedUiMode::App]
+}
+
+/// 一项宿主托管的 UI 组件声明（D152）。
+///
+/// 为什么放在 manifest 而不是插件 webui 里：同一份代码既可能被装在宿主里当插件，
+/// 也可能被编译成独立应用；「这个入口在哪种形态出现、放在哪」是**界面意图**，
+/// 应由声明表达，宿主/应用壳负责渲染与摆放，插件侧不写任何形态分支。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostedUiEntry {
+    /// 组件 id（同插件内唯一）
+    pub id: String,
+    /// 种类（目前仅 settings）
+    pub kind: HostedUiKind,
+    /// 摆放位置（默认右上角）
+    #[serde(default)]
+    pub placement: HostedUiPlacement,
+    /// 在哪些形态下显示（默认仅 app）
+    #[serde(default = "default_hosted_show_in", rename = "showIn")]
+    pub show_in: Vec<HostedUiMode>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginManifest {
@@ -297,6 +361,10 @@ pub struct PluginManifest {
     /// 所以把它装进别人的宿主（① 形态）时行为不变。
     #[serde(default)]
     pub presentation: Presentation,
+    /// 宿主托管的 UI 组件声明（D152）：由宿主/应用壳渲染、按形态过滤、按 placement 摆放。
+    /// 插件侧不写任何「当前是插件还是应用」的代码。
+    #[serde(default, rename = "hostedUi")]
+    pub hosted_ui: Vec<HostedUiEntry>,
     /// 独立窗口的默认尺寸（可选）。不声明 = 1024×720（历史默认）。
     #[serde(default)]
     pub window: Option<ManifestWindow>,
@@ -809,6 +877,30 @@ pub fn validate_manifest(raw: &serde_json::Value, host_version: &str) -> Result<
         }
     };
 
+    // 托管 UI 声明（D152）：只看形状与取值，渲染由载体负责。
+    let hosted_ui: Vec<HostedUiEntry> = match obj.get("hostedUi") {
+        None => Vec::new(),
+        Some(v) => {
+            let arr = v.as_array().ok_or_else(|| ManifestError::new("hostedUi 必须是数组"))?;
+            let mut out: Vec<HostedUiEntry> = Vec::new();
+            for item in arr {
+                let e: HostedUiEntry = serde_json::from_value(item.clone())
+                    .map_err(|e| ManifestError::new(format!("hostedUi 格式不对：{e}")))?;
+                if e.id.trim().is_empty() {
+                    return Err(ManifestError::new("hostedUi[].id 不能为空"));
+                }
+                if e.show_in.is_empty() {
+                    return Err(ManifestError::new(format!("hostedUi[{}].showIn 不能为空", e.id)));
+                }
+                if out.iter().any(|x| x.id == e.id) {
+                    return Err(ManifestError::new(format!("hostedUi id 重复：{}", e.id)));
+                }
+                out.push(e);
+            }
+            out
+        }
+    };
+
     // 设置项（D125）：声明式契约，宿主渲染。校验在这里做一次，
     // 之后宿主渲染时不必再猜"这个 select 有没有选项"。
     let settings: Vec<SettingItem> = match obj.get("settings") {
@@ -836,6 +928,7 @@ pub fn validate_manifest(raw: &serde_json::Value, host_version: &str) -> Result<
         capabilities,
         exports,
         presentation,
+        hosted_ui,
         homepage,
         repository,
         license,
